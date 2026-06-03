@@ -1,0 +1,16 @@
+config.yaml
+state.db
+*.env
+.env
+screenshots/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+dist/
+.beads/

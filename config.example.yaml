@@ -1,0 +1,27 @@
+profile:
+  first_name: ""
+  last_name: ""
+  email: ""
+  phone: ""
+  addresses: []  # list of {street, city, state, zip}
+
+email:
+  smtp_host: ""
+  smtp_port: 587
+  smtp_user: ""
+  smtp_password: ""
+  imap_host: ""
+  imap_user: ""
+  imap_password: ""
+
+schedule:
+  cron: "0 9 1 * *"  # monthly, 9am on the 1st
+
+captcha:
+  provider: "capsolver"
+  api_key: ""
+
+options:
+  screenshot_on_error: true
+  dry_run: false
+  log_level: "INFO"

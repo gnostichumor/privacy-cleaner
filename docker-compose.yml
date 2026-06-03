@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./state.db:/app/state.db
+      - ./screenshots:/app/screenshots
+    environment:
+      PYTHONUNBUFFERED: "1"
+    restart: unless-stopped
