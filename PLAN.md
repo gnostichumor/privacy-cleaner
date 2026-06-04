@@ -139,6 +139,11 @@ Goal: Declarative Playwright form automation.
 - screenshot action saves to /app/screenshots/{broker_id}_{timestamp}.png
 - Graceful failure: if a step throws, mark submission failed, save screenshot, continue to next broker
 - CapSolver integration behind feature flag (only runs if capsolver_api_key is set)
+- requires_profile_url — browser engine needs to search for the profile first before filling the form
+- requires_phone_verification — flags brokers that need live phone access (Whitepages, Addresses.com)
+- ownership_group + suppression_url — lets the engine skip redundant submissions
+- captcha_solvable — signals capsolver integration eligibility
+- processing_days — used by Phase 5 scheduler to know when to verify removal
 - Deliverable: docker compose run app python -m app.engine.browser_engine --broker spokeo --dry-run shows what actions would execute
 
 ---

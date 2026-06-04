@@ -13,4 +13,3 @@ __pycache__/
 htmlcov/
 .coverage
 dist/
-.beads/
