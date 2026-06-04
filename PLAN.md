@@ -1,6 +1,12 @@
 # privacy-cleaner — Implementation Plan
 
 ## Phase 1 — Foundation
+- Repo structure, Dockerfile, docker-compose.yml, requirements.txt
+- config.py with Pydantic validation and clear error messages for missing fields
+- db.py with full schema creation and all CRUD functions needed by later phases
+- import_brokers.py script that seeds brokers.yaml into SQLite
+- Populate brokers.yaml with at minimum these 30 high-priority brokers: Spokeo, Whitepages, BeenVerified, Intelius, PeopleFinder, PeopleSmart, TruthFinder, Instant Checkmate, US Search, ZabaSearch, PeekYou, Pipl, Radaris, MyLife, FastPeopleSearch, TruePeopleSearch, Addresses.com, AnyWho, PublicRecordsNow, CheckThem, Acxiom, LexisNexis, Epsilon, Oracle Data Cloud, Equifax (marketing), Experian (marketing), TransUnion (marketing), Nielsen, Axiom, Clearbit. Mark method: manual honestly for any that require ID verification.
+- Deliverable: docker compose up starts without errors; import_brokers.py seeds DB
 
 ### Architecture
 
@@ -113,6 +119,14 @@ Imported 30 brokers: 10 email, 15 form, 5 manual
 
 Files modified: `app/engine/email_engine.py`, `app/email_templates.py` (new), `app/db.py` (if needed), `app/main.py`
 Goal: Send opt-out emails via SMTP with Jinja2 templates.
+- email_engine.py: async SMTP sender using aiosmtplib
+- All three email templates as Jinja2 strings (no external template files)
+- Batch sending with configurable delay, respecting batch_size per day
+- Every send writes a submissions row with correct status
+- dry_run: true logs what would be sent without sending
+- Deliverable: docker compose run app python -m app.engine.email_engine --dry-run prints full list of email brokers with rendered email previews
+
+
 
 ---
 
@@ -120,6 +134,12 @@ Goal: Send opt-out emails via SMTP with Jinja2 templates.
 
 Files modified: `app/engine/browser_engine.py`, `app/db.py` (if needed)
 Goal: Declarative Playwright form automation.
+- browser_engine.py: async Playwright runner
+- Loads broker's actions list from YAML and executes declaratively
+- screenshot action saves to /app/screenshots/{broker_id}_{timestamp}.png
+- Graceful failure: if a step throws, mark submission failed, save screenshot, continue to next broker
+- CapSolver integration behind feature flag (only runs if capsolver_api_key is set)
+- Deliverable: docker compose run app python -m app.engine.browser_engine --broker spokeo --dry-run shows what actions would execute
 
 ---
 
@@ -127,6 +147,12 @@ Goal: Declarative Playwright form automation.
 
 Files modified: `app/engine/inbox_monitor.py`, `app/main.py`
 Goal: Watch inbox for confirmation emails, click links.
+- inbox_monitor.py: polls IMAP inbox every 15 minutes
+- Looks for emails from known broker domains (derive from opt_out_url hostname)
+- Extracts first https:// link from email body using regex (no HTML parser dependency)
+- Writes to confirmation_queue, then GETs the link with httpx
+- Updates submissions.status to confirmed on success
+- Deliverable: monitor runs as a background task inside the FastAPI startup event
 
 ---
 
@@ -134,6 +160,13 @@ Goal: Watch inbox for confirmation emails, click links.
 
 Files modified: `app/scheduler.py`, `app/db.py` (add `runs` table), `app/main.py`
 Goal: Monthly cron orchestration.
+- scheduler.py: APScheduler cron job on run_day_of_month
+- Orchestration order: (1) email brokers, (2) form brokers, (3) log manual-required list
+- Skips brokers submitted within re_lists_after_days (check submissions table)
+- Writes a run summary to a runs table (add to schema): total sent, confirmed, failed, manual
+- Deliverable: scheduler fires correctly; skips are logged clearly
+
+
 
 ---
 
@@ -141,3 +174,27 @@ Goal: Monthly cron orchestration.
 
 Files modified: `app/web/routes.py`, `app/web/static/index.html`
 Goal: Single-page dashboard with stats, pipeline table, manual list, run history.
+- FastAPI routes in routes.py
+- Single-page dashboard at / with four panels:
+
+- Stats bar — total brokers, sent this cycle, confirmed, pending manual
+- Pipeline table — broker name, method, last status, last submitted date, action button (Submit Now / Mark Done)
+- Manual required — filtered list with direct link to opt-out URL
+- Run history — last 12 run summaries
+
+
+Vanilla JS, no build step, no CDN dependencies (inline the ~50 lines of JS needed)
+Deliverable: dashboard loads at http://localhost:8080, shows real data from SQLite
+
+## HARD RULES
+
+- Never use docker-compose (hyphen) — always docker compose (space, v2)
+- Never use docker.io packages — always Docker CE from download.docker.com
+- No ORMs (no SQLAlchemy, no Tortoise) — raw aiosqlite with parameterized queries only
+- No external CSS frameworks — write the minimal CSS needed inline or in a <style> block
+- Every function that touches the DB or network must be async
+- Config file must never be committed — enforce via .gitignore and a startup check
+- After each phase, output a checklist of what was implemented and a single docker compose command to verify it works
+- If a broker's opt-out process requires government ID upload, set method: manual and never attempt automation
+- All personal data (config.yaml, state.db, screenshots/) must be volume-mounted, never baked into the image
+- Playwright must launch via async_playwright() directly in browser_engine.py using chromium.launch(headless=True). Never use connect_over_cdp() or connect()."
