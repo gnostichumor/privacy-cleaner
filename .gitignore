@@ -1,5 +1,6 @@
 config.yaml
 state.db
+.omo/
 *.env
 .env
 screenshots/

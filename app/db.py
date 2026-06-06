@@ -237,7 +237,7 @@ async def insert_submission(conn: aiosqlite.Connection, submission: dict[str, An
     cursor = await conn.execute(
         """INSERT INTO submissions
            (broker_id, status, error_message, submitted_at, confirmed_at, run_id)
-           VALUES (?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?)""",
         (
             submission["broker_id"],
             submission["status"],

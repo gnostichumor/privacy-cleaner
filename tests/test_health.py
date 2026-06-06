@@ -2,12 +2,24 @@
 
 import pytest
 
+from app.config import Address
+
 
 @pytest.mark.asyncio
-async def test_email_engine_stub() -> None:
+async def test_email_engine_importable() -> None:
+    from app.config import EmailConfig, ProfileConfig
     from app.engine.email_engine import send_optout_email
 
-    await send_optout_email()
+    broker = {"name": "Test", "email": "test@example.com"}
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    smtp_cfg = EmailConfig(smtp_host="localhost", smtp_port=587)
+    result = await send_optout_email(broker, profile, smtp_cfg, dry_run=True)
+    assert result["status"] == "dry_run"
 
 
 @pytest.mark.asyncio
