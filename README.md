@@ -91,7 +91,7 @@ Optional sections have sensible defaults (schedule, captcha, options).
 |-------|-------------|--------|
 | 1 | Foundation (config, DB, migrations, main, import, broker data) | ✅ Complete |
 | 2 | Email Engine (SMTP sender with Jinja2 templates) | 🔜 Next |
-| 3 | Browser Engine (Playwright form automation) | Blocked on 1.8? No, 1.8 done |
+| 3 | Browser Engine (Playwright form automation) | Ready (1.8 done) |
 | 4 | IMAP Inbox Monitor (confirmation email detection) | — |
 | 5 | Scheduler + Orchestration (monthly cron pipeline) | — |
 | 6 | Web Dashboard (stats, pipeline, manual list) | — |
