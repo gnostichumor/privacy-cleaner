@@ -1,0 +1,407 @@
+"""Tests for app.db — database schema and CRUD functions."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import aiosqlite
+import pytest
+
+from app.db import (
+    INDEXES_DDL,
+    get_all_brokers,
+    get_broker,
+    get_brokers_by_method,
+    get_brokers_by_ownership_group,
+    get_eligible_brokers,
+    get_latest_submission,
+    get_pending_confirmations,
+    get_recent_runs,
+    get_stats,
+    get_submissions_by_broker,
+    increment_retry,
+    init_db,
+    insert_broker,
+    insert_brokers,
+    insert_confirmation,
+    insert_run,
+    insert_submission,
+    mark_confirmation_processed,
+    update_run,
+    update_submission_status,
+)
+
+
+@pytest.fixture()
+async def db() -> AsyncGenerator[aiosqlite.Connection, None]:
+    """In-memory database with schema initialized."""
+    conn = await aiosqlite.connect(":memory:")
+    conn.row_factory = aiosqlite.Row
+    await init_db(conn)
+    yield conn
+    await conn.close()
+
+
+def _sample_broker(
+    name: str = "Acxiom", method: str = "email", **overrides: object
+) -> dict[str, Any]:
+    """Build a minimal broker dict for testing."""
+    broker: dict[str, Any] = {"name": name, "method": method}
+    broker.update(overrides)
+    return broker
+
+
+async def _insert_sample_broker(conn: aiosqlite.Connection, **overrides: object) -> int:
+    return await insert_broker(conn, _sample_broker(**overrides))  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Schema tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_init_db_creates_all_tables(db: aiosqlite.Connection) -> None:
+    tables = ["brokers", "submissions", "confirmation_queue", "runs"]
+    for t in tables:
+        cursor = await db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (t,)
+        )
+        assert await cursor.fetchone() is not None, f"Table {t} missing"
+
+
+@pytest.mark.asyncio
+async def test_init_db_creates_all_indexes(db: aiosqlite.Connection) -> None:
+    expected = [s.split(" ON ")[0].replace("CREATE INDEX IF NOT EXISTS ", "") for s in INDEXES_DDL]
+    cursor = await db.execute("SELECT name FROM sqlite_master WHERE type='index'")
+    index_names = {r[0] async for r in cursor}
+    for idx in expected:
+        assert idx in index_names, f"Index {idx} missing"
+
+
+# ---------------------------------------------------------------------------
+# Broker CRUD
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_insert_broker_roundtrip(db: aiosqlite.Connection) -> None:
+    broker = {
+        "name": "TestBroker",
+        "method": "email",
+        "email": "test@example.com",
+        "opt_out_url": "https://example.com/optout",
+        "ownership_group": "TestGroup",
+        "notes": "test note",
+        "processing_days": 14,
+    }
+    rowid = await insert_broker(db, broker)
+    assert rowid > 0
+
+    fetched = await get_broker(db, rowid)
+    assert fetched is not None
+    assert fetched["name"] == "TestBroker"
+    assert fetched["method"] == "email"
+    assert fetched["email"] == "test@example.com"
+    assert fetched["opt_out_url"] == "https://example.com/optout"
+    assert fetched["ownership_group"] == "TestGroup"
+    assert fetched["notes"] == "test note"
+    assert fetched["processing_days"] == 14
+
+
+@pytest.mark.asyncio
+async def test_insert_brokers_batch_returns_correct_count(db: aiosqlite.Connection) -> None:
+    brokers = [
+        _sample_broker(name="B1", method="email"),
+        _sample_broker(name="B2", method="form"),
+        _sample_broker(name="B3", method="manual"),
+    ]
+    count = await insert_brokers(db, brokers)
+    assert count == 3
+
+
+@pytest.mark.asyncio
+async def test_insert_broker_ignore_duplicate(db: aiosqlite.Connection) -> None:
+    rowid1 = await _insert_sample_broker(db, name="UniqueBroker")
+    rowid2 = await _insert_sample_broker(db, name="UniqueBroker")
+    assert rowid1 > 0
+    assert rowid2 == rowid1  # INSERT OR IGNORE returns existing rowid
+    # Only one row exists
+    brokers = await get_all_brokers(db)
+    assert len(brokers) == 1
+
+
+@pytest.mark.asyncio
+async def test_get_all_brokers_ordered_by_name(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="Charlie")
+    await _insert_sample_broker(db, name="Alpha")
+    await _insert_sample_broker(db, name="Bravo")
+    brokers = await get_all_brokers(db)
+    assert [b["name"] for b in brokers] == ["Alpha", "Bravo", "Charlie"]
+
+
+@pytest.mark.asyncio
+async def test_get_brokers_by_method(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="Email1", method="email")
+    await _insert_sample_broker(db, name="Form1", method="form")
+    await _insert_sample_broker(db, name="Email2", method="email")
+    email_brokers = await get_brokers_by_method(db, "email")
+    form_brokers = await get_brokers_by_method(db, "form")
+    manual_brokers = await get_brokers_by_method(db, "manual")
+    assert len(email_brokers) == 2
+    assert len(form_brokers) == 1
+    assert len(manual_brokers) == 0
+
+
+@pytest.mark.asyncio
+async def test_get_brokers_by_ownership_group(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="PC1", ownership_group="PeopleConnect")
+    await _insert_sample_broker(db, name="PC2", ownership_group="PeopleConnect")
+    await _insert_sample_broker(db, name="Other", ownership_group="OtherGroup")
+    await _insert_sample_broker(db, name="NoneGroup")
+    pc = await get_brokers_by_ownership_group(db, "PeopleConnect")
+    assert len(pc) == 2
+    assert {b["name"] for b in pc} == {"PC1", "PC2"}
+
+
+# ---------------------------------------------------------------------------
+# Eligible brokers (skip logic)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_eligible_brokers_includes_never_submitted(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="NeverSubmitted", method="email")
+    eligible = await get_eligible_brokers(db, "email", 30)
+    assert len(eligible) == 1
+    assert eligible[0]["name"] == "NeverSubmitted"
+
+
+@pytest.mark.asyncio
+async def test_get_eligible_brokers_excludes_recently_submitted(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="AlreadySent", method="email")
+    await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "sent",
+            "submitted_at": "2026-06-01T00:00:00",  # recent
+        },
+    )
+    eligible = await get_eligible_brokers(db, "email", 30)
+    assert len(eligible) == 0
+
+
+@pytest.mark.asyncio
+async def test_get_eligible_brokers_includes_expired_submissions(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="OldSubmission", method="email")
+    await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "sent",
+            "submitted_at": "2026-01-01T00:00:00",  # 5+ months ago
+        },
+    )
+    eligible = await get_eligible_brokers(db, "email", 30)
+    assert len(eligible) == 1
+    assert eligible[0]["name"] == "OldSubmission"
+
+
+@pytest.mark.asyncio
+async def test_get_eligible_brokers_respects_method_filter(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="EmailBroker", method="email")
+    await _insert_sample_broker(db, name="FormBroker", method="form")
+    eligible = await get_eligible_brokers(db, "email", 30)
+    assert len(eligible) == 1
+    assert eligible[0]["name"] == "EmailBroker"
+
+
+# ---------------------------------------------------------------------------
+# Submission CRUD
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_submission_lifecycle(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="TestBroker")
+
+    # Insert
+    sid = await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "sent",
+        },
+    )
+    assert sid > 0
+
+    # Update to confirmed
+    await update_submission_status(db, sid, "confirmed")
+    subs = await get_submissions_by_broker(db, bid)
+    assert len(subs) == 1
+    assert subs[0]["status"] == "confirmed"
+
+    # Latest submission
+    latest = await get_latest_submission(db, bid)
+    assert latest is not None
+    assert latest["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_update_submission_with_error_message(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="FailBroker")
+    sid = await insert_submission(db, {"broker_id": bid, "status": "sent"})
+    await update_submission_status(db, sid, "failed", error_message="Connection refused")
+    latest = await get_latest_submission(db, bid)
+    assert latest is not None
+    assert latest["status"] == "failed"
+    assert latest["error_message"] == "Connection refused"
+
+
+@pytest.mark.asyncio
+async def test_get_latest_submission_none_for_no_submissions(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="NoSubBroker")
+    latest = await get_latest_submission(db, bid)
+    assert latest is None
+
+
+# ---------------------------------------------------------------------------
+# Confirmation Queue CRUD
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_confirmation_queue_lifecycle(db: aiosqlite.Connection) -> None:
+    cid = await insert_confirmation(
+        db,
+        {
+            "broker_domain": "spokeo.com",
+            "confirmation_link": "https://spokeo.com/confirm/123",
+            "email_subject": "Confirm your opt-out",
+            "email_from": "no-reply@spokeo.com",
+        },
+    )
+    assert cid > 0
+
+    pending = await get_pending_confirmations(db)
+    assert len(pending) == 1
+    assert pending[0]["broker_domain"] == "spokeo.com"
+
+
+@pytest.mark.asyncio
+async def test_mark_confirmation_processed(db: aiosqlite.Connection) -> None:
+    cid = await insert_confirmation(db, {"broker_domain": "test.com"})
+    await mark_confirmation_processed(db, cid, "confirmed")
+    pending = await get_pending_confirmations(db)
+    assert len(pending) == 0  # no longer pending
+
+
+@pytest.mark.asyncio
+async def test_increment_retry_exhausts_at_3(db: aiosqlite.Connection) -> None:
+    cid = await insert_confirmation(db, {"broker_domain": "test.com"})
+    await increment_retry(db, cid)  # 1
+    await increment_retry(db, cid)  # 2
+    await increment_retry(db, cid)  # 3 → exhausted
+    pending = await get_pending_confirmations(db)
+    assert len(pending) == 0
+
+
+@pytest.mark.asyncio
+async def test_get_pending_excludes_exhausted(db: aiosqlite.Connection) -> None:
+    cid = await insert_confirmation(db, {"broker_domain": "test.com"})
+    await increment_retry(db, cid)
+    await increment_retry(db, cid)
+    await increment_retry(db, cid)  # exhausted
+    pending = await get_pending_confirmations(db)
+    assert len(pending) == 0
+
+
+# ---------------------------------------------------------------------------
+# Run CRUD
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_run_lifecycle(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 30})
+    assert rid > 0
+
+    await update_run(
+        db,
+        rid,
+        {
+            "completed_at": "2026-06-01T09:00:00",
+            "sent_count": 8,
+            "failed_count": 2,
+            "skipped_count": 20,
+            "status": "completed",
+        },
+    )
+
+    runs = await get_recent_runs(db, limit=5)
+    assert len(runs) == 1
+    assert runs[0]["id"] == rid
+    assert runs[0]["sent_count"] == 8
+    assert runs[0]["failed_count"] == 2
+    assert runs[0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_get_recent_runs_ordered_by_started_at_desc(db: aiosqlite.Connection) -> None:
+    for _ in range(3):
+        await insert_run(db, {"total_brokers": 30})
+        # brief sleep to ensure different timestamps
+        await asyncio.sleep(0.01)
+
+    runs = await get_recent_runs(db, limit=12)
+    assert len(runs) == 3
+    # newest first
+    assert runs[0]["started_at"] >= runs[1]["started_at"] >= runs[2]["started_at"]
+
+
+@pytest.mark.asyncio
+async def test_get_stats_empty_db(db: aiosqlite.Connection) -> None:
+    stats = await get_stats(db)
+    assert stats["total_brokers"] == 0
+    assert stats["sent_this_cycle"] == 0
+    assert stats["confirmed"] == 0
+    assert stats["pending_manual"] == 0
+    assert stats["last_run_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_stats_with_data(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="E1", method="email")
+    await _insert_sample_broker(db, name="F1", method="form")
+    await _insert_sample_broker(db, name="M1", method="manual")
+
+    stats = await get_stats(db)
+    assert stats["total_brokers"] == 3
+    assert stats["pending_manual"] == 1
+    assert stats["last_run_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# Edge cases
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_broker_nonexistent_returns_none(db: aiosqlite.Connection) -> None:
+    result = await get_broker(db, 99999)
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_update_run_ignores_unknown_fields(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 30})
+    await update_run(db, rid, {"nonexistent_field": "value"})  # no-op, no error
+    runs = await get_recent_runs(db, limit=1)
+    assert runs[0]["status"] == "running"  # unchanged
+
+
+@pytest.mark.asyncio
+async def test_increment_retry_nonexistent_no_error(db: aiosqlite.Connection) -> None:
+    # Should not raise
+    await increment_retry(db, 99999)

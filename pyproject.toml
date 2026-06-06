@@ -9,7 +9,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "ANN"]
-ignore = ["E501", "ANN401"]
+ignore = ["E501", "ANN401", "B905"]  # B905: zip(strict=) not available on 3.9
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["ANN"]
