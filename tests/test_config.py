@@ -1,0 +1,286 @@
+"""Tests for app.config — Pydantic config models and load_config()."""
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from app.config import KNOWN_TEMPLATES, Config, load_config
+
+
+def _write_config(data: dict[str, Any], dirpath: str) -> str:
+    """Helper: write a dict as YAML to a temp file. Returns the file path."""
+    # Use a temp dir so the filename is inside it
+    target = Path(dirpath) / "config.yaml"
+    target.write_text(yaml.dump(data))
+    return str(target)
+
+
+# ---------------------------------------------------------------------------
+# Config model construction
+# ---------------------------------------------------------------------------
+
+
+def test_config_loads_and_returns_correct_types() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "phone": "555-1234",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {
+            "smtp_host": "smtp.example.com",
+            "smtp_port": 587,
+            "smtp_user": "jane",
+            "smtp_password": "test-password",  # pragma: allowlist secret
+            "imap_host": "imap.example.com",
+            "imap_user": "jane",
+            "imap_password": "test-password",  # pragma: allowlist secret
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+
+    assert isinstance(config, Config)
+    assert config.profile.first_name == "Jane"
+    assert config.profile.last_name == "Doe"
+    assert config.profile.email == "jane@example.com"
+    assert config.profile.phone == "555-1234"
+    assert config.email.smtp_host == "smtp.example.com"
+    assert config.email.smtp_port == 587
+    # defaults
+    assert config.email.default_template == "TEMPLATE_GENERIC"
+    assert config.schedule.cron == "0 9 1 * *"
+    assert config.schedule.batch_size == 10
+    assert config.schedule.inter_request_delay_seconds == 5
+    assert config.schedule.re_lists_after_days == 30
+    assert config.captcha.provider == "capsolver"
+    assert config.captcha.api_key == ""
+    assert config.options.screenshot_on_error is True
+    assert config.options.dry_run is False
+    assert config.options.log_level == "INFO"
+
+
+def test_missing_profile_field_raises_error() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            # missing last_name
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        with pytest.raises(Exception) as exc_info:
+            load_config(path)
+    # The error should mention the missing field
+    assert "last_name" in str(exc_info.value)
+
+
+def test_missing_profile_section_raises_value_error() -> None:
+    data = {
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        with pytest.raises(ValueError, match="profile"):
+            load_config(path)
+
+
+def test_missing_email_section_raises_value_error() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        with pytest.raises(ValueError, match="email"):
+            load_config(path)
+
+
+def test_empty_addresses_list_raises_validation_error() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        with pytest.raises(Exception) as exc_info:
+            load_config(path)
+    assert "address" in str(exc_info.value).lower()
+
+
+def test_default_template_invalid_value_raises_error() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com", "default_template": "INVALID_TEMPLATE"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        with pytest.raises(Exception) as exc_info:
+            load_config(path)
+    assert "INVALID_TEMPLATE" in str(exc_info.value)
+
+
+def test_batch_size_defaults_to_10_when_omitted() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.schedule.batch_size == 10
+
+
+def test_cron_defaults_when_omitted() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.schedule.cron == "0 9 1 * *"
+
+
+def test_re_lists_after_days_accessible() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.schedule.re_lists_after_days == 30
+
+
+def test_file_not_found_raises() -> None:
+    with pytest.raises(FileNotFoundError):
+        load_config("/nonexistent/config.yaml")
+
+
+def test_config_json_dump() -> None:
+    """Smoke: ensure model_dump_json works."""
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    result = config.model_dump_json(indent=2)
+    assert "Jane" in result
+    assert "smtp.example.com" in result
+
+
+def test_known_templates_contains_expected() -> None:
+    assert "TEMPLATE_GENERIC" in KNOWN_TEMPLATES
+    assert "TEMPLATE_CCPA" in KNOWN_TEMPLATES
+    assert "TEMPLATE_CONFIRMATION_REQUIRED" in KNOWN_TEMPLATES
+
+
+def test_pydantic_coerces_types() -> None:
+    """String values that look like ints should be coerced to int."""
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {
+            "smtp_host": "smtp.example.com",
+            "smtp_port": "587",  # str, should coerce to int
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.email.smtp_port == 587  # str "587" coerced to int
+
+
+def test_overridden_schedule_values() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+        "schedule": {
+            "cron": "0 12 15 * *",
+            "batch_size": 20,
+            "inter_request_delay_seconds": 10,
+            "re_lists_after_days": 60,
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.schedule.cron == "0 12 15 * *"
+    assert config.schedule.batch_size == 20
+    assert config.schedule.inter_request_delay_seconds == 10
+    assert config.schedule.re_lists_after_days == 60

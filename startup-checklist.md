@@ -6,18 +6,21 @@
 - [ ] Dependencies installed: `pip install -r requirements.txt -r requirements-dev.txt`
 
 ## Verify you can run
-- [ ] `make lint` — ruff check + ruff format --check (passes clean)
-- [ ] `make type-check` — mypy app/ (passes clean; 12 source files checked)
-- [ ] `make test` — pytest with coverage (5 tests, smoke-tests all importable stubs)
+- [ ] `make lint` — ruff check + ruff format --check (passes clean on 28 files)
+- [ ] `make type-check` — mypy app/ (passes clean; 12 source files)
+- [ ] `make test` — pytest with coverage (57 tests, 92% coverage)
 - [ ] `make check` — runs lint → type-check → test (full pre-commit gate)
 - [ ] `make fmt` — auto-formats code (ruff format + ruff check --fix)
 
 ## State awareness
-- **Phase 1 scaffold only.** `app/main.py`, `app/config.py`, `app/db.py`, `scripts/import_brokers.py` are TODO stubs.
-- `app/web/routes.py` has a working `/health` endpoint (partial Phase 6 ahead of schedule).
-- Engine modules (`email_engine.py`, `browser_engine.py`, `inbox_monitor.py`) and `scheduler.py` are async stubs that log intent — callable, return None.
-- `data/brokers.yaml` is empty (`brokers: []`). No brokers defined yet.
-- Alembic is configured but has zero migration versions. `migrations/env.py` has `target_metadata = None`.
+- **Phase 1 complete.** Foundation implemented and tested.
+  - `app/config.py` — Pydantic v2 config models with `load_config()`
+  - `app/db.py` — Full CRUD for brokers/submissions/confirmation_queue/runs (aiosqlite, parameterized SQL)
+  - `app/main.py` — FastAPI lifespan (load config, init db, shutdown), `/health` endpoint
+  - `scripts/import_brokers.py` — Seeds DB from `data/brokers.yaml` with error handling
+  - Alembic migration `8458da365fd4` (initial_schema) — manual DDL, upgrade/downgrade tested
+  - `data/brokers.yaml` — 30 brokers (10 email, 15 form, 5 manual)
+- Engine modules (`email_engine.py`, `browser_engine.py`, `inbox_monitor.py`) and `scheduler.py` are async stubs.
 - Docker base image is `mcr.microsoft.com/playwright/python:v1.44.0-jammy` (Playwright + Python 3.12 bundled).
 - Config is mounted at `/app/config.yaml:ro` inside the container. State DB at `/app/state.db`.
 
@@ -28,3 +31,4 @@
 - `Dockerfile` + `docker-compose.yml` — container setup
 - `tests/test_health.py` — smoke test that imports and calls every stub
 - `tests/fixtures/` — FakeSMTP, FakeIMAP, browser route helpers (use these, don't mock by hand)
+- `IMPLEMENTATION_PLAN.md` — detailed bead-by-bead plan for remaining phases
