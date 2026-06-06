@@ -1,2 +1,122 @@
 """Config loading and validation via Pydantic models."""
-# TODO: implement — Pydantic models for each config section; load_config(path) -> Config
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+
+logger = logging.getLogger(__name__)
+
+KNOWN_TEMPLATES = {"TEMPLATE_GENERIC", "TEMPLATE_CCPA", "TEMPLATE_CONFIRMATION_REQUIRED"}
+
+
+class Address(BaseModel):
+    street: str
+    city: str
+    state: str
+    zip: str
+
+
+class ProfileConfig(BaseModel):
+    first_name: str
+    last_name: str
+    email: str
+    phone: str = ""
+    addresses: list[Address]
+
+    @field_validator("addresses")
+    @classmethod
+    def at_least_one_address(cls, v: list[Address]) -> list[Address]:
+        if len(v) < 1:
+            msg = "profile.addresses: at least one address is required"
+            raise ValueError(msg)
+        return v
+
+
+class EmailConfig(BaseModel):
+    smtp_host: str
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_user: str = ""
+    imap_password: str = ""
+    default_template: str = "TEMPLATE_GENERIC"
+
+    @field_validator("default_template")
+    @classmethod
+    def valid_template(cls, v: str) -> str:
+        if v not in KNOWN_TEMPLATES:
+            msg = f"email.default_template: '{v}' is not a known template. Valid: {sorted(KNOWN_TEMPLATES)}"
+            raise ValueError(msg)
+        return v
+
+
+class ScheduleConfig(BaseModel):
+    cron: str = "0 9 1 * *"
+    batch_size: int = 10
+    inter_request_delay_seconds: int = 5
+    re_lists_after_days: int = 30
+
+
+class CaptchaConfig(BaseModel):
+    provider: str = "capsolver"
+    api_key: str = ""
+
+
+class OptionsConfig(BaseModel):
+    screenshot_on_error: bool = True
+    dry_run: bool = False
+    log_level: str = "INFO"
+
+
+class Config(BaseModel):
+    profile: ProfileConfig
+    email: EmailConfig
+    schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
+    captcha: CaptchaConfig = Field(default_factory=CaptchaConfig)
+    options: OptionsConfig = Field(default_factory=OptionsConfig)
+
+
+def load_config(path: str) -> Config:
+    """Load and validate config from a YAML file.
+
+    Args:
+        path: Path to the config YAML file.
+
+    Returns:
+        Validated Config instance.
+
+    Raises:
+        FileNotFoundError: If the config file does not exist.
+        ValueError: If required fields are missing or invalid.
+    """
+    config_path = Path(path)
+    if not config_path.exists():
+        msg = f"Config file not found: {config_path.resolve()}"
+        raise FileNotFoundError(msg)
+
+    raw: dict[str, Any] = yaml.safe_load(config_path.read_text()) or {}
+
+    # Top-level section validation
+    for section in ("profile", "email"):
+        if section not in raw or raw[section] is None:
+            msg = f"Missing required config section: '{section}'"
+            raise ValueError(msg)
+
+    try:
+        config = Config.model_validate(raw)
+    except Exception as e:
+        logger.error("Config validation failed: %s", e)
+        raise
+
+    logger.info(
+        "Config loaded: profile=%s %s <%s>",
+        config.profile.first_name,
+        config.profile.last_name,
+        config.profile.email,
+    )
+    return config
