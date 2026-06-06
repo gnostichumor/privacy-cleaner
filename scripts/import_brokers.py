@@ -30,20 +30,18 @@ async def main(yaml_path: str = "data/brokers.yaml", db_path: str = "/app/state.
     async with aiosqlite.connect(db_path) as db:
         await init_db(db)
         count = 0
+        methods: dict[str, int] = {}
         for broker in brokers:
             try:
                 rowid = await insert_brokers(db, [broker])
                 if rowid > 0:
                     count += 1
+                    m = broker.get("method", "unknown")
+                    methods[m] = methods.get(m, 0) + 1
             except KeyError as e:
                 logger.warning("Skipping malformed broker entry: missing field %s", e)
             except Exception as e:
                 logger.warning("Skipping broker entry due to error: %s", e)
-
-    methods: dict[str, int] = {}
-    for b in brokers:
-        m = b.get("method", "unknown")
-        methods[m] = methods.get(m, 0) + 1
 
     summary = ", ".join(f"{v} {k}" for k, v in sorted(methods.items()))
     print(f"Imported {count} brokers: {summary}")
