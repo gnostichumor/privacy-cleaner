@@ -152,13 +152,16 @@ async def insert_broker(conn: aiosqlite.Connection, broker: dict[str, Any]) -> i
 
 
 async def insert_brokers(conn: aiosqlite.Connection, brokers: list[dict[str, Any]]) -> int:
-    """Insert a batch of brokers. Returns count actually inserted."""
-    count = 0
+    """Insert a batch of brokers. Returns count of newly inserted rows."""
+    cursor = await conn.execute("SELECT COUNT(*) FROM brokers")
+    row = await cursor.fetchone()
+    before: int = int(tuple(row)[0]) if row else 0
     for broker in brokers:
-        rowid = await insert_broker(conn, broker)
-        if rowid > 0:
-            count += 1
-    return count
+        await insert_broker(conn, broker)
+    cursor = await conn.execute("SELECT COUNT(*) FROM brokers")
+    row = await cursor.fetchone()
+    after: int = int(tuple(row)[0]) if row else 0
+    return after - before
 
 
 async def get_broker(conn: aiosqlite.Connection, broker_id: int) -> dict[str, Any] | None:
