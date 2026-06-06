@@ -161,6 +161,21 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 3
+    preferred_template: TEMPLATE_CONFIRMATION_REQUIRED
+    actions:
+      - type: navigate
+        value: https://www.spokeo.com/optout
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: fill
+        selector: "input[name='profileUrl']"
+        value: "{{profile_url}}"
+      - type: click
+        selector: "button[type='submit']"
+      # CAPTCHA handled by CapSolver if api_key configured
+      - type: wait
+        value: 5000
 
   - name: Whitepages
     method: form
@@ -176,6 +191,16 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: true
     processing_days: 3
+    actions:
+      - type: navigate
+        value: https://www.whitepages.com/suppression-requests
+      - type: fill
+        selector: "input[name='profileUrl']"
+        value: "{{profile_url}}"
+      - type: click
+        selector: "button[type='submit']"
+      # Phone verification required (SMS/call) — mark manual after form submit
+      # TODO: can't complete without user receiving phone verification
 
   - name: BeenVerified
     method: form
@@ -193,6 +218,32 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    preferred_template: TEMPLATE_CONFIRMATION_REQUIRED
+    actions:
+      - type: navigate
+        value: https://suppression.peopleconnect.us/login
+      - type: fill
+        selector: "input[type='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        selector: ".suppression-form"
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: fill
+        selector: "input[name='firstName']"
+        value: "{{first_name}}"
+      - type: fill
+        selector: "input[name='lastName']"
+        value: "{{last_name}}"
+      - type: click
+        selector: "input[type='checkbox']"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 5000
 
   - name: Intelius
     method: form
@@ -209,6 +260,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: PeopleFinders
     method: form
@@ -223,6 +275,36 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 1
+    preferred_template: TEMPLATE_CONFIRMATION_REQUIRED
+    actions:
+      - type: navigate
+        value: https://www.peoplefinders.com/opt-out
+      - type: fill
+        selector: "input[name='firstName']"
+        value: "{{first_name}}"
+      - type: fill
+        selector: "input[name='lastName']"
+        value: "{{last_name}}"
+      - type: fill
+        selector: "input[name='state']"
+        value: "{{state}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 3000
+      # FRAGILE: search results vary — extract profile URL from result list
+      - type: extract
+        selector: ".result-item a"
+      - type: fill
+        selector: "input[name='profileUrl']"
+        value: "{{profile_url}}"
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 5000
 
   - name: PeopleSmart
     method: form
@@ -237,6 +319,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: TruthFinder
     method: form
@@ -252,6 +335,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: Instant Checkmate
     method: form
@@ -266,6 +350,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: US Search
     method: form
@@ -281,6 +366,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: ZabaSearch
     method: form
@@ -296,6 +382,7 @@ brokers:
     requires_id_verification: true
     requires_phone_verification: false
     processing_days: 1
+    actions: []  # Covered by PeopleConnect group leader (BeenVerified)
 
   - name: PeekYou
     method: form
@@ -311,6 +398,30 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 7
+    actions:
+      - type: navigate
+        value: https://www.peekyou.com/about/contact/optout/
+      - type: fill
+        selector: "input[name='firstName']"
+        value: "{{first_name}}"
+      - type: fill
+        selector: "input[name='lastName']"
+        value: "{{last_name}}"
+      - type: fill
+        selector: "input[name='city']"
+        value: "{{city}}"
+      - type: fill
+        selector: "input[name='state']"
+        value: "{{state}}"
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "input[type='checkbox']"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 5000
 
   - name: Pipl
     method: form
@@ -326,6 +437,22 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 30
+    actions:
+      - type: navigate
+        value: https://pipl.com/personal-information-removal-request
+      - type: fill
+        selector: "input[name='name']"
+        value: "{{first_name}} {{last_name}}"
+      - type: fill
+        selector: "input[name='location']"
+        value: "{{city}}, {{state}}"
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 3000
 
   - name: Radaris
     method: form
@@ -343,6 +470,42 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 1
+    preferred_template: TEMPLATE_CONFIRMATION_REQUIRED
+    actions:
+      - type: navigate
+        value: https://radaris.com/control-privacy
+      - type: fill
+        selector: "input[name='firstName']"
+        value: "{{first_name}}"
+      - type: fill
+        selector: "input[name='lastName']"
+        value: "{{last_name}}"
+      - type: fill
+        selector: "input[name='city']"
+        value: "{{city}}"
+      - type: fill
+        selector: "input[name='state']"
+        value: "{{state}}"
+      - type: click
+        selector: "button.next"  # FRAGILE: Radaris modifies class names
+      - type: wait
+        value: 2000
+      - type: click
+        selector: "a.start-removing, button.remove"  # FRAGILE: "Start Removing" link
+      - type: wait
+        value: 2000
+      - type: click
+        selector: "button.next"  # FRAGILE: multiple "Next" clicks
+      - type: wait
+        value: 1500
+      # Radaris has ~4 more Next clicks — engine should loop-click until email field appears
+      - type: fill
+        selector: "input[type='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 5000
 
   - name: MyLife
     method: form
@@ -360,6 +523,25 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 15
+    actions:
+      - type: navigate
+        value: https://www.mylife.com/help
+      - type: fill
+        selector: "input[name='firstName']"
+        value: "{{first_name}}"
+      - type: fill
+        selector: "input[name='lastName']"
+        value: "{{last_name}}"
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: fill
+        selector: "input[name='profileUrl']"
+        value: "{{profile_url}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 3000
 
   - name: TruePeopleSearch
     method: form
@@ -375,6 +557,42 @@ brokers:
     requires_id_verification: false
     requires_phone_verification: false
     processing_days: 3
+    preferred_template: TEMPLATE_CONFIRMATION_REQUIRED
+    actions:
+      # Stage 1: Begin removal
+      - type: navigate
+        value: https://www.truepeoplesearch.com/removal
+      - type: fill
+        selector: "input[name='email']"
+        value: "{{email}}"
+      - type: click
+        selector: "input[type='checkbox']"  # Agree to terms
+      - type: click
+        selector: "button.begin-removal"  # FRAGILE: "Begin Removal" button
+      - type: wait
+        value: 3000
+      # Stage 2: Find and remove profile
+      - type: fill
+        selector: "input[name='name']"
+        value: "{{first_name}} {{last_name}}"
+      - type: fill
+        selector: "input[name='city']"
+        value: "{{city}}"
+      - type: fill
+        selector: "input[name='state']"
+        value: "{{state}}"
+      - type: click
+        selector: "button[type='submit']"
+      - type: wait
+        value: 3000
+      - type: click
+        selector: ".view-details, a[href*='detail']"  # FRAGILE: "View Details" link
+      - type: wait
+        value: 2000
+      - type: click
+        selector: ".remove-record, a.remove"  # FRAGILE: "Remove This Record" button
+      - type: wait
+        value: 5000
 
   # ───────────────────────────────────────────────────────────────────────────
   # MANUAL METHOD (5)
