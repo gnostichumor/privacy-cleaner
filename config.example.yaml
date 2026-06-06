@@ -3,7 +3,11 @@ profile:
   last_name: ""
   email: ""
   phone: ""
-  addresses: []  # list of {street, city, state, zip}
+  addresses:  # list of {street, city, state, zip}; at least one required
+    - street: ""
+      city: ""
+      state: ""
+      zip: ""
 
 email:
   smtp_host: ""
@@ -11,11 +15,16 @@ email:
   smtp_user: ""
   smtp_password: ""
   imap_host: ""
+  imap_port: 993
   imap_user: ""
   imap_password: ""
+  default_template: "TEMPLATE_GENERIC"  # TEMPLATE_GENERIC, TEMPLATE_CCPA, or TEMPLATE_CONFIRMATION_REQUIRED
 
 schedule:
   cron: "0 9 1 * *"  # monthly, 9am on the 1st
+  batch_size: 10
+  inter_request_delay_seconds: 5
+  re_lists_after_days: 30
 
 captcha:
   provider: "capsolver"

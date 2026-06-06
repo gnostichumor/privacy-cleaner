@@ -59,6 +59,15 @@ scripts/import_brokers.py    # Seed DB from brokers.yaml (TODO)
 - `tests/test_health.py` is the smoke test — validates all importable stubs.
 - Config mount: `config.yaml` → `/app/config.yaml:ro` in the container.
 
+## Bead dependency graph
+
+Phase 1: 1.1 → 1.4, 1.2 → 1.3/1.5, 1.6 → 1.8
+Phase 2: depends on 1.1, 1.2
+Phase 3: depends on 1.1, 1.2, 1.8  (blocked until actions defined)
+Phase 4: depends on 1.1, 1.2, 1.4
+Phase 5: depends on 1.1, 1.2, 1.4
+Phase 6: depends on 1.2, 1.4
+
 ## Do not modify
 
 - `data/brokers.yaml` method/email/url fields without verifying the live opt-out URL works
