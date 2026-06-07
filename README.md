@@ -1,8 +1,8 @@
 # privacy-cleaner
 
-Automated data broker opt-out tool. Scrapes 30+ data broker websites and sends opt-out emails to remove personal information from people-search databases.
+Automated data broker opt-out tool. Sends opt-out emails and submits web forms to remove personal information from 30+ data broker / people-search databases.
 
-**Status:** Phase 1 complete (foundation). Engines not yet implemented.
+**Status:** Phase 2 complete (email engine). Phase 3 (browser engine) next.
 
 ## Quick Start
 
@@ -22,6 +22,12 @@ make build
 make run
 make import-brokers
 curl http://localhost:8080/health
+
+# Test email engine (dry run — no emails sent)
+docker compose run --rm app python -m app.engine.email_engine --dry-run
+
+# Send to a specific broker (dry run)
+docker compose run --rm app python -m app.engine.email_engine --broker acxiom --dry-run
 ```
 
 ## Architecture
@@ -32,11 +38,12 @@ Single Docker container (FastAPI + aiosqlite + Playwright). Async throughout, ra
 app/
 ├── config.py          # Pydantic v2 models, load_config()
 ├── db.py              # DDL + 20 CRUD functions (aiosqlite)
+├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Structured stdout logging
 ├── scheduler.py       # APScheduler monthly cron (stub)
 ├── engine/
-│   ├── email_engine.py     # SMTP sender (stub)
+│   ├── email_engine.py     # SMTP sender via aiosmtplib ✅
 │   ├── browser_engine.py   # Playwright forms (stub)
 │   └── inbox_monitor.py    # IMAP watcher (stub)
 └── web/
@@ -56,6 +63,8 @@ tests/
 ├── test_migrations.py      # 3 tests
 ├── test_import_brokers.py  # 4 tests
 ├── test_broker_actions.py  # 12 tests
+├── test_email_engine.py    # 16 tests
+├── test_email_templates.py # 10 tests
 ├── test_health.py          # 5 smoke tests
 └── fixtures/               # FakeSMTP, FakeIMAP, browser helpers
 ```
@@ -63,7 +72,7 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (69 tests, 92% coverage)
+make check     # lint → type-check → test (95 tests, 86% coverage)
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
@@ -81,7 +90,7 @@ Optional sections have sensible defaults (schedule, captcha, options).
 
 | Method | Count | Status |
 |--------|-------|--------|
-| Email   | 10   | Ready (Phase 2) |
+| Email   | 10   | ✅ Automated (Phase 2) |
 | Form    | 15   | Ready (Phase 3, actions defined) |
 | Manual  | 5    | Requires human intervention |
 
@@ -90,8 +99,8 @@ Optional sections have sensible defaults (schedule, captcha, options).
 | Phase | Description | Status |
 |-------|-------------|--------|
 | 1 | Foundation (config, DB, migrations, main, import, broker data) | ✅ Complete |
-| 2 | Email Engine (SMTP sender with Jinja2 templates) | 🔜 Next |
-| 3 | Browser Engine (Playwright form automation) | Ready (1.8 done) |
+| 2 | Email Engine (SMTP sender with Jinja2 templates) | ✅ Complete |
+| 3 | Browser Engine (Playwright form automation) | 🔜 Next |
 | 4 | IMAP Inbox Monitor (confirmation email detection) | — |
 | 5 | Scheduler + Orchestration (monthly cron pipeline) | — |
 | 6 | Web Dashboard (stats, pipeline, manual list) | — |
