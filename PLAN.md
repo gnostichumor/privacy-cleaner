@@ -115,16 +115,18 @@ Imported 30 brokers: 10 email, 15 form, 5 manual
 
 ---
 
-## Phase 2 — Email Engine (not started)
+## Phase 2 — Email Engine ✅ Complete
 
-Files modified: `app/engine/email_engine.py`, `app/email_templates.py` (new), `app/db.py` (if needed), `app/main.py`
+Files modified: `app/engine/email_engine.py`, `app/email_templates.py` (new), `app/db.py`, `tests/fixtures/smtp.py`
 Goal: Send opt-out emails via SMTP with Jinja2 templates.
-- email_engine.py: async SMTP sender using aiosmtplib
-- All three email templates as Jinja2 strings (no external template files)
-- Batch sending with configurable delay, respecting batch_size per day
-- Every send writes a submissions row with correct status
-- dry_run: true logs what would be sent without sending
-- Deliverable: docker compose run app python -m app.engine.email_engine --dry-run prints full list of email brokers with rendered email previews
+- ✅ email_engine.py: async SMTP sender using aiosmtplib with async context manager
+- ✅ All three email templates as Jinja2 strings (GENERIC, CCPA, CONFIRMATION_REQUIRED)
+- ✅ Batch sending with configurable delay, respecting batch_size per day
+- ✅ Every send writes a submissions row with correct status
+- ✅ dry_run: true logs what would be sent without sending
+- ✅ CLI: python -m app.engine.email_engine --dry-run [--broker NAME]
+- ✅ 26 new tests (10 templates + 16 engine), 95 total, 86% coverage
+- ✅ Deliverable: docker compose run app python -m app.engine.email_engine --dry-run prints full list of email brokers with rendered email previews
 
 
 

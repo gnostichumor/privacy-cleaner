@@ -1,7 +1,7 @@
 # Agent Context — privacy-cleaner
 
 Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container.
-**Phase 1 complete.** Foundation implemented and tested. Engine modules remain stubs.
+**Phase 2 complete.** Email engine implemented and tested. Browser engine, IMAP monitor, and scheduler remain stubs.
 
 **Before starting any work:** review `startup-checklist.md`, install dependencies, and run `make check` to confirm a clean baseline.
 
@@ -31,8 +31,9 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 app/main.py           # FastAPI entrypoint, lifespan (load config, init db, shutdown) ✓
 app/config.py          # Pydantic v2 models, load_config() — Address, Profile, Email, Schedule, Captcha, Options, Config ✓
 app/db.py              # DDL + full CRUD, aiosqlite, raw parameterized SQL, 4 tables + 4 indexes ✓
+app/email_templates.py # 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMATION_REQUIRED) ✓
 app/logging_config.py  # setup_logging() — structured stdout logging ✓
-app/engine/email_engine.py    # SMTP sender via aiosmtplib (stub — Phase 2)
+app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
 app/engine/browser_engine.py  # Playwright form automation (stub — Phase 3, blocked on 1.8)
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib (stub — Phase 4)
 app/scheduler.py       # APScheduler monthly cron (stub — Phase 5, callable, logs intent)
@@ -42,18 +43,20 @@ data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions
 scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_path params) ✓
 ```
 
-### Implemented (Phase 1)
+### Implemented (Phase 1 + 2)
 
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
 | `app/config.py` | `load_config(path) → Config`, `Config`, `ProfileConfig`, `EmailConfig`, `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 14 | 99% |
 | `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()` | 26 | 96% |
+| `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
+| `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
 | `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager), `get_config()` (dependency), `_config`, `_db` | 5 | 67% |
 | `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
 | `migrations/` | `8458da365fd4_initial_schema` — `upgrade()` executes all DDL, `downgrade()` drops in reverse dependency order | 3 | — |
 
-*`tests/test_health.py` smoke tests cover all importable stubs (5 tests); engine stubs have `async def` with `*args, **kwargs` → `None`.
+*`tests/test_health.py` smoke tests cover all importable stubs (5 tests); stubs have `async def` with `*args, **kwargs` → `None`.
 
 ### Broker data (`data/brokers.yaml`)
 - 30 brokers: 10 email, 15 form, 5 manual
@@ -88,12 +91,14 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - `tests/test_import_brokers.py` calls `main(yaml_path=..., db_path=...)` with temp files.
 - `tests/test_migrations.py` uses Alembic command API (`upgrade()`/`downgrade()`) with temp SQLite.
 - `tests/test_broker_actions.py` loads `data/brokers.yaml` and validates actions structure.
+- `tests/test_email_engine.py` patches `aiosmtplib.SMTP` with `FakeSMTP` for SMTP tests.
+- `tests/test_email_templates.py` validates all 3 templates render, substitute, and are plain-text.
 
 ## Bead dependency graph
 
 Phase 1: 1.1 → 1.4, 1.2 → 1.3/1.5, 1.6 → 1.8
-Phase 2: depends on 1.1, 1.2
-Phase 3: depends on 1.1, 1.2, 1.8  (blocked until actions defined)
+Phase 2: depends on 1.1, 1.2 ✅ Complete
+Phase 3: depends on 1.1, 1.2, 1.8  (blocked until actions defined — 1.8 done)
 Phase 4: depends on 1.1, 1.2, 1.4
 Phase 5: depends on 1.1, 1.2, 1.4
 Phase 6: depends on 1.2, 1.4

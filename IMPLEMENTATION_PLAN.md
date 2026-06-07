@@ -437,9 +437,9 @@ For brokers that have an email step (submission sends a confirmation email), add
 
 ---
 
-## Phase 2 — Email Engine
+## Phase 2 — Email Engine ✅ Complete
 
-### Bead 2.1 — Create Jinja2 email templates (`app/email_templates.py`)
+### Bead 2.1 ✅ — Create Jinja2 email templates (`app/email_templates.py`)
 
 **What to implement:**
 
@@ -464,7 +464,7 @@ Use `jinja2.Template()` at module level so the template objects are compiled onc
 
 ---
 
-### Bead 2.2 — Implement SMTP sender (`app/engine/email_engine.py`)
+### Bead 2.2 ✅ — Implement SMTP sender (`app/engine/email_engine.py`)
 
 **What to implement:**
 
@@ -506,7 +506,7 @@ Return dict: `{"broker_id": int, "broker_name": str, "status": str, "error": str
 
 ---
 
-### Bead 2.3 — Implement batch email runner (`app/engine/email_engine.py`)
+### Bead 2.3 ✅ — Implement batch email runner (`app/engine/email_engine.py`)
 
 **What to implement:**
 
@@ -541,7 +541,7 @@ Return the results list. Callers (orchestration) aggregate counts from this.
 
 ---
 
-### Bead 2.4 — Add CLI entry point for email engine
+### Bead 2.4 ✅ — Add CLI entry point for email engine
 
 **What to implement:**
 
