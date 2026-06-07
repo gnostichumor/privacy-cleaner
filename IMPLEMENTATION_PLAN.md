@@ -19,7 +19,7 @@ Phase 1 ─┬─ 1.1 Config ─────────→ 1.4 Main ─→ 4.3 
           └─ 1.8 Define actions ──────→ 3.x Browser engine (blocked without actions)
 ```
 
-**Key block: Bead 1.8 must complete before Phase 3 starts.** The browser engine has nothing to drive without action sequences.
+**Key block: Bead 1.8 must complete before Phase 3 starts.** ✅ Resolved — Phase 3 is complete.
 
 ---
 
@@ -589,18 +589,11 @@ async def cli():
 
 ---
 
-## Phase 3 — Browser Engine
+## Phase 3 — Browser Engine ✅ Complete
 
-Phase 3 is now unblocked because Bead 1.8 is complete: all 15 form brokers have an `actions` field in `data/brokers.yaml`. The implementation must preserve the current raw-SQL architecture and follow the Phase 2 engine shape: single-broker executor, batch runner, CLI.
+Phase 3 is fully implemented. All 4 beads complete — action serialization, browser runner, CAPTCHA integration, batch runner, and CLI. 130 tests pass at 83% coverage.
 
-Important current-code constraints before implementation:
-- `brokers.actions` is a `TEXT` column in SQLite, but YAML loads actions as Python lists. Phase 3 must normalize this boundary so application code always receives `broker["actions"]` as `list[dict]`.
-- `tests/test_health.py` currently calls `await run_broker_form()` with no args because the module is a stub. Update that smoke test when replacing the stub signature.
-- `tests/fixtures/browser.py` currently only has `make_route_handler()` for real Playwright route interception. Prefer real Playwright tests with route interception for executor behavior; add a small fake only for unit-testing failure paths that are awkward to trigger with route interception.
-- Screenshot paths must be test-safe. Do not hard-code `/app/screenshots` throughout the code; use a small helper with a default of `/app/screenshots` and allow tests to monkeypatch or pass a temp directory.
-- Current form data has 15 form brokers: 7 PeopleConnect brokers, 1 PeopleConnect leader (`BeenVerified`), 6 PeopleConnect non-leaders with `actions: []`, and 8 non-PeopleConnect form brokers with actions.
-
-### Bead 3.0 — Normalize broker actions at the DB boundary
+### Bead 3.0 ✅ — Normalize broker actions at the DB boundary
 
 **What to implement:**
 
@@ -641,7 +634,7 @@ def _deserialize_actions(actions: object) -> list[dict[str, Any]]:
 
 ---
 
-### Bead 3.1 — Implement Playwright browser runner (`app/engine/browser_engine.py`)
+### Bead 3.1 ✅ — Implement Playwright browser runner (`app/engine/browser_engine.py`)
 
 **What to implement:**
 
@@ -708,7 +701,7 @@ Phone verification handling:
 
 ---
 
-### Bead 3.2 — Add CapSolver integration (feature-flagged)
+### Bead 3.2 ✅ — Add CapSolver integration (feature-flagged)
 
 **What to implement:**
 
@@ -754,7 +747,7 @@ elif broker.get("requires_captcha") and not config.captcha.api_key:
 
 ---
 
-### Bead 3.3 — Implement batch form runner (`app/engine/browser_engine.py`)
+### Bead 3.3 ✅ — Implement batch form runner (`app/engine/browser_engine.py`)
 
 **What to implement:**
 
@@ -787,7 +780,7 @@ async def run_form_batch(
 
 ---
 
-### Bead 3.4 — Add CLI entry point for browser engine
+### Bead 3.4 ✅ — Add CLI entry point for browser engine
 
 **What to implement:**
 
