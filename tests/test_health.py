@@ -23,10 +23,24 @@ async def test_email_engine_importable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_browser_engine_stub() -> None:
+async def test_browser_engine_importable() -> None:
+    from app.config import Config, EmailConfig, OptionsConfig, ProfileConfig
     from app.engine.browser_engine import run_broker_form
 
-    await run_broker_form()
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    broker = {"name": "Test", "method": "form", "actions": []}
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost", smtp_port=587),
+        options=OptionsConfig(dry_run=True),
+    )
+    result = await run_broker_form(broker, profile, config, dry_run=True)
+    assert result["status"] == "dry_run"
 
 
 @pytest.mark.asyncio

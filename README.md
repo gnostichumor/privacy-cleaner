@@ -2,7 +2,7 @@
 
 Automated data broker opt-out tool. Sends opt-out emails and submits web forms to remove personal information from 30+ data broker / people-search databases.
 
-**Status:** Phase 2 complete (email engine). Phase 3 (browser engine) next.
+**Status:** Phase 3 complete (browser engine). Phase 4 (IMAP inbox monitor) next.
 
 ## Quick Start
 
@@ -28,6 +28,12 @@ docker compose run --rm app python -m app.engine.email_engine --dry-run
 
 # Send to a specific broker (dry run)
 docker compose run --rm app python -m app.engine.email_engine --broker acxiom --dry-run
+
+# Test browser engine (dry run — no browser launched)
+docker compose run --rm app python -m app.engine.browser_engine --dry-run
+
+# Preview actions for a specific form broker
+docker compose run --rm app python -m app.engine.browser_engine --broker spokeo --dry-run
 ```
 
 ## Architecture
@@ -37,14 +43,14 @@ Single Docker container (FastAPI + aiosqlite + Playwright). Async throughout, ra
 ```
 app/
 ├── config.py          # Pydantic v2 models, load_config()
-├── db.py              # DDL + 20 CRUD functions (aiosqlite)
+├── db.py              # DDL + 20 CRUD functions + action serialization (aiosqlite)
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Structured stdout logging
 ├── scheduler.py       # APScheduler monthly cron (stub)
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅
-│   ├── browser_engine.py   # Playwright forms (stub)
+│   ├── browser_engine.py   # Playwright form automation ✅
 │   └── inbox_monitor.py    # IMAP watcher (stub)
 └── web/
     ├── routes.py      # APIRouter (/health live)
@@ -58,13 +64,14 @@ scripts/
 
 tests/
 ├── test_config.py          # 14 tests
-├── test_db.py              # 26 tests
+├── test_db.py              # 31 tests (including action serialization)
 ├── test_main.py            # 5 tests
 ├── test_migrations.py      # 3 tests
 ├── test_import_brokers.py  # 4 tests
 ├── test_broker_actions.py  # 12 tests
 ├── test_email_engine.py    # 16 tests
 ├── test_email_templates.py # 10 tests
+├── test_browser_engine.py  # 28 tests
 ├── test_health.py          # 5 smoke tests
 └── fixtures/               # FakeSMTP, FakeIMAP, browser helpers
 ```
@@ -72,7 +79,7 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (95 tests, 86% coverage)
+make check     # lint → type-check → test (130 tests, 83% coverage)
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
@@ -91,7 +98,7 @@ Optional sections have sensible defaults (schedule, captcha, options).
 | Method | Count | Status |
 |--------|-------|--------|
 | Email   | 10   | ✅ Automated (Phase 2) |
-| Form    | 15   | Ready (Phase 3, actions defined) |
+| Form    | 15   | ✅ Automated (Phase 3) |
 | Manual  | 5    | Requires human intervention |
 
 ## Implementation Phases
@@ -100,7 +107,7 @@ Optional sections have sensible defaults (schedule, captcha, options).
 |-------|-------------|--------|
 | 1 | Foundation (config, DB, migrations, main, import, broker data) | ✅ Complete |
 | 2 | Email Engine (SMTP sender with Jinja2 templates) | ✅ Complete |
-| 3 | Browser Engine (Playwright form automation) | 🔜 Next |
-| 4 | IMAP Inbox Monitor (confirmation email detection) | — |
+| 3 | Browser Engine (Playwright form automation, CapSolver, batch) | ✅ Complete |
+| 4 | IMAP Inbox Monitor (confirmation email detection) | 🔜 Next |
 | 5 | Scheduler + Orchestration (monthly cron pipeline) | — |
 | 6 | Web Dashboard (stats, pipeline, manual list) | — |

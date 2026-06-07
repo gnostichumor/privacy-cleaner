@@ -1,7 +1,7 @@
 # Agent Context — privacy-cleaner
 
 Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container.
-**Phase 2 complete.** Email engine implemented and tested. Browser engine, IMAP monitor, and scheduler remain stubs.
+**Phase 3 complete.** Email engine, browser engine, and action serialization implemented and tested. IMAP monitor and scheduler remain stubs.
 
 **Before starting any work:** review `startup-checklist.md`, install dependencies, and run `make check` to confirm a clean baseline.
 
@@ -22,7 +22,7 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 
 - `make lint` does NOT type-check. Use `make check` for the full gate.
 - Non-root appuser (UID 1001) in Dockerfile — do not change.
-- Prod Python 3.12 (Docker); dev venv may be 3.9 — use `from __future__ import annotations` for `X | Y` syntax.
+- Prod Python 3.12 (Docker); dev venv updated to 3.12.
 - `scripts/` `tests/` `migrations/versions/` have per-file ruff lint ignores; see `pyproject.toml`.
 
 ## Architecture
@@ -30,11 +30,11 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 ```
 app/main.py           # FastAPI entrypoint, lifespan (load config, init db, shutdown) ✓
 app/config.py          # Pydantic v2 models, load_config() — Address, Profile, Email, Schedule, Captcha, Options, Config ✓
-app/db.py              # DDL + full CRUD, aiosqlite, raw parameterized SQL, 4 tables + 4 indexes ✓
+app/db.py              # DDL + full CRUD + action serialization, aiosqlite, raw parameterized SQL, 4 tables + 4 indexes ✓
 app/email_templates.py # 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMATION_REQUIRED) ✓
 app/logging_config.py  # setup_logging() — structured stdout logging ✓
 app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
-app/engine/browser_engine.py  # Playwright form automation (stub — Phase 3, blocked on 1.8)
+app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib (stub — Phase 4)
 app/scheduler.py       # APScheduler monthly cron (stub — Phase 5, callable, logs intent)
 app/web/routes.py      # APIRouter: /health live ✓ (dashboard routes in Phase 6)
@@ -43,26 +43,39 @@ data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions
 scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_path params) ✓
 ```
 
-### Implemented (Phase 1 + 2)
+### Implemented (Phase 1 + 2 + 3)
 
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
 | `app/config.py` | `load_config(path) → Config`, `Config`, `ProfileConfig`, `EmailConfig`, `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 14 | 99% |
-| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()` | 26 | 96% |
+| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `_serialize_actions()`, `_deserialize_actions()` | 31 | 95% |
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
+| `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, CLI (--dry-run, --broker) | 28 | 76% |
 | `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager), `get_config()` (dependency), `_config`, `_db` | 5 | 67% |
 | `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
 | `migrations/` | `8458da365fd4_initial_schema` — `upgrade()` executes all DDL, `downgrade()` drops in reverse dependency order | 3 | — |
 
-*`tests/test_health.py` smoke tests cover all importable stubs (5 tests); stubs have `async def` with `*args, **kwargs` → `None`.
+*`tests/test_health.py` smoke tests cover all importable modules (5 tests); stubs have `async def` with `*args, **kwargs` → `None`.
 
 ### Broker data (`data/brokers.yaml`)
 - 30 brokers: 10 email, 15 form, 5 manual
 - 15 form brokers have declarative `actions` (YAML lists of navigate/fill/click/wait/extract)
 - PeopleConnect group (7 brokers): BeenVerified is group leader with full actions; 6 others have `actions: []` for dedup
 - Brokers requiring email confirmation have `preferred_template: TEMPLATE_CONFIRMATION_REQUIRED`
+- CAPTCHA handling is metadata-driven via `requires_captcha` field (no `captcha` action type)
+
+### Browser engine details (`app/engine/browser_engine.py`)
+- **Action dispatcher** supports 7 types: navigate, fill, click, wait, select_option, screenshot, extract
+- **Template resolution** replaces `{{variable}}` placeholders from profile fields and extracted values
+- **`{{profile_url}}`** is resolved from prior `extract` actions, not from ProfileConfig
+- **PeopleConnect dedup**: `run_broker_form()` skips members with empty actions; `run_form_batch()` handles group-level dedup
+- **CAPTCHA**: metadata-driven via `requires_captcha` + `config.captcha.api_key`; pre-flight check before browser launch
+- **Phone verification**: actions execute normally, result includes "Phone verification required" note
+- **Action serialization**: `_serialize_actions()` / `_deserialize_actions()` in `app/db.py` normalize the TEXT column boundary; engine always receives `list[dict]`
+- **Screenshot paths** parameterized via `screenshot_dir` (default `/app/screenshots`; overridable for tests)
+- **Testing**: `page=` parameter allows tests to inject a pre-configured Playwright Page with route interception
 
 ## Conventions
 
@@ -76,29 +89,30 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - Ruff: line-length 100, E501 ignored. `ANN` enforced except tests/, scripts/, migrations/versions/.
 - Mypy: strict mode. `disallow_untyped_decorators = false` for tests/ and app.web.routes.
 - Alembic for DB migrations. Manual migrations only (no autogenerate since raw SQL). `migrations/env.py` reads `DATABASE_URL` env var for SQLite path.
-- Two requirements files: `requirements.txt` (runtime) and `requirements-dev.txt` (lint, test, type-check). CI installs both.
-- `from __future__ import annotations` required in any module using `X | Y` union syntax (Python 3.9 compat).
+- Two requirements files: `requirements.txt` (runtime) and `requirements-dev.txt` (lint, test, type-check). Both frozen at exact versions.
+- Python 3.12 in both dev venv and Docker container.
 
 ## Testing
 
-- pytest-asyncio with `asyncio_mode = "auto"`. No manual `@pytest.mark.asyncio` needed, but it's used in existing tests.
+- pytest-asyncio with `asyncio_mode = "auto"`. No manual `@pytest.mark.asyncio` needed.
 - Fake SMTP/IMAP/Browser doubles in `tests/fixtures/` — use these, do not mock by hand.
 - Coverage floor: 80%. Stubs count toward coverage, real implementations must add real tests.
-- `tests/test_health.py` is the smoke test — validates all importable stubs.
-- `tests/test_db.py` uses `AsyncGenerator[aiosqlite.Connection, None]` fixture with in-memory DB.
+- `tests/test_health.py` is the smoke test — validates all importable modules with real arguments.
+- `tests/test_db.py` uses `AsyncGenerator[aiosqlite.Connection, None]` fixture with in-memory DB. Now includes action serialization round-trip tests.
 - `tests/test_config.py` uses `tempfile.TemporaryDirectory()` for YAML config files.
 - `tests/test_main.py` patches `_config`/`_db` module globals before creating TestClient.
 - `tests/test_import_brokers.py` calls `main(yaml_path=..., db_path=...)` with temp files.
 - `tests/test_migrations.py` uses Alembic command API (`upgrade()`/`downgrade()`) with temp SQLite.
-- `tests/test_broker_actions.py` loads `data/brokers.yaml` and validates actions structure.
+- `tests/test_broker_actions.py` loads `data/brokers.yaml` and validates actions structure (12 tests).
 - `tests/test_email_engine.py` patches `aiosmtplib.SMTP` with `FakeSMTP` for SMTP tests.
 - `tests/test_email_templates.py` validates all 3 templates render, substitute, and are plain-text.
+- `tests/test_browser_engine.py` uses real Playwright with route interception via `page=` parameter; 28 tests covering action dispatcher, template resolution, PeopleConnect dedup, CAPTCHA pre-flight, batch logic, and error paths.
 
 ## Bead dependency graph
 
 Phase 1: 1.1 → 1.4, 1.2 → 1.3/1.5, 1.6 → 1.8
 Phase 2: depends on 1.1, 1.2 ✅ Complete
-Phase 3: depends on 1.1, 1.2, 1.8  (blocked until actions defined — 1.8 done)
+Phase 3: depends on 1.1, 1.2, 1.8 ✅ Complete
 Phase 4: depends on 1.1, 1.2, 1.4
 Phase 5: depends on 1.1, 1.2, 1.4
 Phase 6: depends on 1.2, 1.4

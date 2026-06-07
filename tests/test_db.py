@@ -405,3 +405,71 @@ async def test_update_run_ignores_unknown_fields(db: aiosqlite.Connection) -> No
 async def test_increment_retry_nonexistent_no_error(db: aiosqlite.Connection) -> None:
     # Should not raise
     await increment_retry(db, 99999)
+
+
+# ---------------------------------------------------------------------------
+# Action serialization (Bead 3.0)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_insert_broker_with_list_actions_round_trips(db: aiosqlite.Connection) -> None:
+    actions = [
+        {"type": "navigate", "value": "https://example.com"},
+        {"type": "fill", "selector": "input[name='email']", "value": "{{email}}"},
+        {"type": "click", "selector": "button[type='submit']"},
+    ]
+    bid = await insert_broker(
+        db,
+        _sample_broker("TestForm", method="form", actions=actions),
+    )
+    broker = await get_broker(db, bid)
+    assert broker is not None
+    assert broker["actions"] == actions
+    assert isinstance(broker["actions"], list)
+
+
+@pytest.mark.asyncio
+async def test_insert_broker_with_json_string_actions(db: aiosqlite.Connection) -> None:
+    import json
+
+    actions = [{"type": "navigate", "value": "https://x.com"}]
+    bid = await insert_broker(
+        db,
+        _sample_broker("JsonBroker", method="form", actions=json.dumps(actions)),
+    )
+    broker = await get_broker(db, bid)
+    assert broker is not None
+    assert broker["actions"] == actions
+    assert isinstance(broker["actions"], list)
+
+
+@pytest.mark.asyncio
+async def test_insert_broker_with_none_actions(db: aiosqlite.Connection) -> None:
+    bid = await insert_broker(
+        db,
+        _sample_broker("NoActions", method="form", actions=None),
+    )
+    broker = await get_broker(db, bid)
+    assert broker is not None
+    assert broker["actions"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_eligible_brokers_returns_list_actions(db: aiosqlite.Connection) -> None:
+    actions = [{"type": "navigate", "value": "https://x.com"}]
+    await insert_broker(db, _sample_broker("E1", method="form", actions=actions))
+    brokers = await get_eligible_brokers(db, "form", 30)
+    assert len(brokers) == 1
+    assert brokers[0]["actions"] == actions
+    assert isinstance(brokers[0]["actions"], list)
+
+
+@pytest.mark.asyncio
+async def test_get_all_brokers_returns_list_actions(db: aiosqlite.Connection) -> None:
+    actions = [{"type": "click", "selector": ".btn"}]
+    await insert_broker(db, _sample_broker("A1", method="form", actions=actions))
+    brokers = await get_all_brokers(db)
+    assert any(b["name"] == "A1" for b in brokers)
+    for b in brokers:
+        assert isinstance(b.get("actions"), list)

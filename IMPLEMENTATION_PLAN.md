@@ -591,39 +591,92 @@ async def cli():
 
 ## Phase 3 — Browser Engine
 
-### Bead 3.1 — Implement Playwright browser runner (`app/engine/browser_engine.py`)
+Phase 3 is now unblocked because Bead 1.8 is complete: all 15 form brokers have an `actions` field in `data/brokers.yaml`. The implementation must preserve the current raw-SQL architecture and follow the Phase 2 engine shape: single-broker executor, batch runner, CLI.
+
+Important current-code constraints before implementation:
+- `brokers.actions` is a `TEXT` column in SQLite, but YAML loads actions as Python lists. Phase 3 must normalize this boundary so application code always receives `broker["actions"]` as `list[dict]`.
+- `tests/test_health.py` currently calls `await run_broker_form()` with no args because the module is a stub. Update that smoke test when replacing the stub signature.
+- `tests/fixtures/browser.py` currently only has `make_route_handler()` for real Playwright route interception. Prefer real Playwright tests with route interception for executor behavior; add a small fake only for unit-testing failure paths that are awkward to trigger with route interception.
+- Screenshot paths must be test-safe. Do not hard-code `/app/screenshots` throughout the code; use a small helper with a default of `/app/screenshots` and allow tests to monkeypatch or pass a temp directory.
+- Current form data has 15 form brokers: 7 PeopleConnect brokers, 1 PeopleConnect leader (`BeenVerified`), 6 PeopleConnect non-leaders with `actions: []`, and 8 non-PeopleConnect form brokers with actions.
+
+### Bead 3.0 — Normalize broker actions at the DB boundary
 
 **What to implement:**
 
-This bead is **blocked on Bead 1.8** — without `actions` in brokers.yaml, there's nothing to drive.
+Keep the schema as-is (`brokers.actions TEXT`), but normalize actions when inserting and reading brokers:
+
+```python
+def _serialize_actions(actions: object) -> str | None:
+    if actions is None:
+        return None
+    if isinstance(actions, str):
+        return actions
+    return json.dumps(actions)
+
+def _deserialize_actions(actions: object) -> list[dict[str, Any]]:
+    if actions in (None, ""):
+        return []
+    if isinstance(actions, list):
+        return actions
+    if isinstance(actions, str):
+        return json.loads(actions)
+    raise TypeError(f"Unsupported actions value: {type(actions).__name__}")
+```
+
+- In `app/db.py`, call `_serialize_actions()` before writing `actions` to SQLite.
+- In `_broker_from_row()`, call `_deserialize_actions()` so all engine code can treat `broker["actions"]` as a list.
+- Do not change the Alembic schema; this is a serialization fix, not a migration.
+- Do not make `browser_engine.py` call `json.loads(broker["actions"])` directly. It should receive a list from DB helpers and tolerate a list in direct unit tests.
+
+**Files modified:** `app/db.py`, `tests/test_db.py`, potentially `tests/test_import_brokers.py`
+
+**Tests:**
+- `insert_broker()` stores a broker with list-valued actions without SQLite binding errors.
+- `get_broker()` returns `actions` as a `list[dict]`, not a JSON string.
+- `get_all_brokers()` and `get_eligible_brokers()` also return list-valued actions.
+- Importing `data/brokers.yaml` through `scripts/import_brokers.py` succeeds with form broker actions present.
+
+**Verify:** `make check` passes.
+
+---
+
+### Bead 3.1 — Implement Playwright browser runner (`app/engine/browser_engine.py`)
+
+**What to implement:**
 
 Replace the stub:
 
 ```python
 async def run_broker_form(
-    broker: dict,
+    broker: dict[str, Any],
     profile: ProfileConfig,
     config: Config,
+    *,
     dry_run: bool = False,
-    db: aiosqlite.Connection | None = None,
-) -> dict:
+    db: Any = None,
+    screenshot_dir: str = "/app/screenshots",
+) -> dict[str, Any]:
 ```
 
-- If `dry_run=True`: log the action sequence and return `{"status": "dry_run", "actions": actions_list}`
+- Return shape: `{"broker_id": int | None, "broker_name": str, "status": str, "error": str | None}`. Dry runs may also include `"actions"`.
+- If `dry_run=True`: log the action sequence and return `{"status": "dry_run", "actions": [action_type, ...]}`.
 - If `dry_run=False`: launch Playwright via `async_playwright()` with `chromium.launch(headless=True)`
   - NEVER use `connect_over_cdp()` or `connect()`
-- Navigate page to `broker["opt_out_url"]` (or `broker["suppression_url"]` if set)
-- Iterate through actions list from `json.loads(broker["actions"])`:
+- Use the action list as the source of truth for navigation. If no `navigate` action exists, navigate once to `broker["suppression_url"]` if set, otherwise `broker["opt_out_url"]`.
+- Iterate through `broker["actions"]` as a list. If the function is called directly with a JSON string in tests, parse it defensively, but DB helpers should already return a list.
   - `navigate`: `page.goto(value)`
   - `fill`: `page.fill(selector, resolve_template(value, profile))`
   - `click`: `page.click(selector)`
   - `wait`: `page.wait_for_timeout(int(value))` or `page.wait_for_selector(selector)`
   - `select_option`: `page.select_option(selector, value)`
-  - `screenshot`: `page.screenshot(path=f"/app/screenshots/{broker['id']}_{timestamp}.png")`
+  - `screenshot`: `page.screenshot(path=build_screenshot_path(screenshot_dir, broker_id, timestamp))`
   - `extract`: `page.inner_text(selector)` and store result for template resolution in subsequent steps
 - Resolve `{{template}}` variables in action values from `profile` fields and extracted values
+- `{{profile_url}}` is not a `ProfileConfig` field. It must come from extracted context or remain empty if no earlier `extract` action supplied it.
+- Radaris currently has comments noting repeated "Next" clicks. Implement only the actions present in YAML for Phase 3.1; add one bounded retry helper for selector visibility failures, but do not invent hidden broker-specific loops unless tests and YAML are updated.
 - On any step failure:
-  - Take screenshot to `/app/screenshots/{broker_id}_{timestamp}.png`
+  - Take screenshot to `build_screenshot_path(screenshot_dir, broker_id, timestamp)` if `config.options.screenshot_on_error` is true
   - Log error with step index and action type
   - Write submission with `status='failed'` and error message
   - Close browser, return failure result
@@ -632,20 +685,24 @@ async def run_broker_form(
 - Always close browser in a finally block
 
 PeopleConnect group handling:
-- If broker has `ownership_group: PeopleConnect`, check if any group member was already submitted in this run
-- If yes, skip with `status='skipped'` and log "Covered by [broker_name] submission"
-- The group leader is the first broker in the group with non-empty actions
+- If a single broker has `ownership_group: PeopleConnect` and `actions: []`, return `status='skipped'` with reason "Covered by PeopleConnect group leader submission".
+- Run-level PeopleConnect dedup belongs in `run_form_batch()` (Bead 3.3), not in `run_broker_form()`.
 
-**Files modified:** `app/engine/browser_engine.py`
+Phone verification handling:
+- If a broker has `requires_phone_verification: true`, execute the configured actions, then return `status='submitted'` with an `error`/note such as "Phone verification required". Do not mark this as failed unless a Playwright step failed.
 
-**Tests:** `tests/test_browser_engine.py` (use `tests/fixtures/browser.py` route handler)
-- Runs against a test HTML fixture with known selectors
+**Files modified:** `app/engine/browser_engine.py`, `tests/test_health.py`
+
+**Tests:** `tests/test_browser_engine.py` (prefer real Playwright + `make_route_handler()` for action execution; use a small fake only for hard-to-trigger failures)
+- Runs against a test HTML fixture with known selectors via route interception
 - Each action type executes correctly (navigate, fill, click, wait, screenshot, extract)
 - Template variables resolved against profile fixture
-- Screenshot saved on error, file exists
+- `{{profile_url}}` can be supplied by a previous `extract` action and used by a later `fill`
+- Screenshot saved on error to a temp directory, file exists
 - Submission row written with correct status
-- PeopleConnect group dedup: second broker in group returns skipped
+- PeopleConnect non-leader with empty actions returns skipped
 - Dry run logs action list, does not launch browser
+- `tests/test_health.py` no longer calls `run_broker_form()` with no arguments; it should create a minimal broker/profile/config and call dry-run mode.
 
 **Verify:** `make check` passes.
 
@@ -655,38 +712,45 @@ PeopleConnect group handling:
 
 **What to implement:**
 
-In `run_broker_form()`, before executing CAPTCHA-related actions:
+Current broker YAML uses `requires_captcha: true`; it does **not** currently contain `captcha` actions. Implement CAPTCHA as broker metadata handling first. Do not add `captcha` actions to `data/brokers.yaml` unless `tests/test_broker_actions.py` is updated to allow the new type.
+
+In `run_broker_form()`, before the final submit action for a CAPTCHA-required broker:
 
 ```python
-if action_type == "captcha" and config.captcha.api_key:
+if broker.get("requires_captcha") and config.captcha.api_key:
     import capsolver
     capsolver.api_key = config.captcha.api_key
     solution = capsolver.solve({
         "type": "ReCaptchaV2TaskProxyLess",
         "websiteURL": page.url,
-        "websiteKey": action.get("site_key_selector"),
+        "websiteKey": await find_recaptcha_site_key(page),
     })
     # inject solution into page
-    await page.evaluate(f"document.getElementById('g-recaptcha-response').innerHTML='{solution['gRecaptchaResponse']}';")
-elif action_type == "captcha" and not config.captcha.api_key:
-    logger.warning("CAPTCHA step skipped (no API key configured)")
-    # mark submission with note but continue
+    await page.evaluate("""
+        token => {
+          const element = document.getElementById('g-recaptcha-response');
+          if (element) element.innerHTML = token;
+        }
+    """, solution["gRecaptchaResponse"])
+elif broker.get("requires_captcha") and not config.captcha.api_key:
+    return await record_failed_result("CAPTCHA required but no API key configured")
 ```
 
-- Only run CapSolver code if `captcha_solvable: true` on the broker AND `config.captcha.api_key` is set
+- Only run CapSolver code when `broker["requires_captcha"]` is true and `config.captcha.api_key` is set. The current form brokers do not set `captcha_solvable`; absence means "try if required and configured" for form brokers.
+- `capsolver.solve()` is synchronous. Keep the first implementation simple, but isolate it in a helper so it can be moved to `asyncio.to_thread()` if it blocks tests or runtime.
 - If CAPTCHA solving throws: log error, screenshot, mark submission failed (do not crash)
 - If `config.captcha.api_key` is empty: log warning at WARN level, mark submission as `failed` with "CAPTCHA required but no API key" message
-- Add a `captcha` action type to the allowed list in Bead 3.1's action dispatcher
+- If explicit `captcha` actions are added later, update `tests/test_broker_actions.py::VALID_ACTION_TYPES` and the broker action validation tests in the same change.
 
 **Files modified:** `app/engine/browser_engine.py`
 
 **Tests:** `tests/test_browser_engine.py`
-- CAPTCHA step succeeds when api_key is set and service returns solution
-- CAPTCHA step logs warning when api_key is empty
+- CAPTCHA-required broker fails cleanly when api_key is empty
+- CAPTCHA-required broker calls the CapSolver helper when api_key is set and service returns solution
 - CAPTCHA service failure gracefully marks submission failed
-- `captcha_solvable: false` broker is not sent to CapSolver
+- Broker without `requires_captcha` is not sent to CapSolver
 
-**Verify:** `docker compose run app python -m app.engine.browser_engine --broker radaris --dry-run` prints action sequence without launching browser. If `--broker spokeo` is used and no API key is set, logs "CAPTCHA step skipped (no API key configured)".
+**Verify:** `docker compose run app python -m app.engine.browser_engine --broker radaris --dry-run` prints action sequence without launching browser. A non-dry-run CAPTCHA broker without an API key records a failed submission with "CAPTCHA required but no API key configured".
 
 ---
 
@@ -702,12 +766,13 @@ async def run_form_batch(
 ```
 
 - Fetch eligible brokers via `db.get_eligible_brokers("form", config.schedule.re_lists_after_days)`
-- Deduplicate PeopleConnect: if any broker in the group is eligible, run only the group leader; mark others as `skipped` with reason "Covered by group submission"
-- Deduplicate optoutprescreen: similar logic if Equifax/Experian/TransUnion opt_out_url points to optoutprescreen.com
+- Deduplicate PeopleConnect: if any PeopleConnect broker is eligible, run only the eligible broker with non-empty actions (`BeenVerified`); mark the 6 non-leaders as `skipped` with reason "Covered by PeopleConnect group submission".
+- Do not implement optoutprescreen dedup in Phase 3. Those brokers are currently `method: email`, so `run_form_batch()` will not process them.
 - Enforce `config.schedule.batch_size`
 - Enforce `config.schedule.inter_request_delay_seconds`
 - Run each broker through `run_broker_form()`
 - Log progress: "Processing form broker X/Y: {name}"
+- Return one result for every eligible form broker considered, including skipped PeopleConnect non-leaders.
 
 **Files modified:** `app/engine/browser_engine.py`
 
@@ -718,7 +783,37 @@ async def run_form_batch(
 - Individual broker failures don't stop the batch
 - Dry run prints action sequences without launching browsers
 
-**Verify:** `docker compose run app python -m app.engine.browser_engine --dry-run` shows action sequences for all 15 form brokers (with PeopleConnect noted as 1 submission covering 7).
+**Verify:** `docker compose run app python -m app.engine.browser_engine --dry-run` shows action sequences for action-bearing form brokers and skipped results for PeopleConnect non-leaders.
+
+---
+
+### Bead 3.4 — Add CLI entry point for browser engine
+
+**What to implement:**
+
+Add an `if __name__ == "__main__"` block matching the Phase 2 email engine CLI style:
+
+```bash
+python -m app.engine.browser_engine --dry-run
+python -m app.engine.browser_engine --broker spokeo --dry-run
+```
+
+- Load config from `/app/config.yaml`.
+- Open `/app/state.db`, call `init_db()`, and run either a single matching broker or `run_form_batch()`.
+- `--broker` should match form brokers by case-insensitive partial name.
+- `--dry-run` must not launch Playwright and must not write submissions.
+- Print a summary with `submitted`, `skipped`, `failed`, and `dry_run` counts.
+
+**Files modified:** `app/engine/browser_engine.py`
+
+**Verify:**
+```bash
+docker compose run --rm app python -m app.engine.browser_engine --dry-run
+docker compose run --rm app python -m app.engine.browser_engine --broker spokeo --dry-run
+docker compose run --rm app python -m app.engine.browser_engine --broker intelius --dry-run
+```
+
+Expected: Spokeo prints its action plan; Intelius returns skipped as a PeopleConnect non-leader.
 
 ---
 

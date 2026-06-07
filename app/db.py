@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -111,10 +112,40 @@ _BROKER_FIELDS = (
 )
 
 
+def _serialize_actions(actions: object) -> str | None:
+    """Serialize broker actions for storage in the TEXT column.
+
+    Accepts a list, a JSON string, or None.  Returns a JSON string or None.
+    This is tolerant so that both the YAML importer (which passes lists) and
+    direct callers (which may pass strings) work correctly.
+    """
+    if actions is None:
+        return None
+    if isinstance(actions, str):
+        return actions
+    return json.dumps(actions)
+
+
+def _deserialize_actions(actions: object) -> list[dict[str, Any]]:
+    """Deserialize broker actions from the TEXT column back to a list.
+
+    Always returns a list so engine code can unconditionally iterate.
+    """
+    if actions in (None, ""):
+        return []
+    if isinstance(actions, list):
+        return actions
+    if isinstance(actions, str):
+        return json.loads(actions)  # type: ignore[no-any-return]
+    raise TypeError(f"Unsupported actions value: {type(actions).__name__}")
+
+
 def _broker_from_row(row: aiosqlite.Row) -> dict[str, Any]:
     """Convert a database row into a broker dict."""
     keys = _BROKER_FIELDS.replace(" ", "").split(",")
-    return dict(zip(keys, row))
+    broker = dict(zip(keys, row))
+    broker["actions"] = _deserialize_actions(broker.get("actions"))
+    return broker
 
 
 async def insert_broker(conn: aiosqlite.Connection, broker: dict[str, Any]) -> int:
@@ -144,7 +175,7 @@ async def insert_broker(conn: aiosqlite.Connection, broker: dict[str, Any]) -> i
             broker.get("processing_days"),
             broker.get("preferred_template"),
             broker.get("notes"),
-            broker.get("actions"),
+            _serialize_actions(broker.get("actions")),
         ),
     )
     await conn.commit()

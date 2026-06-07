@@ -132,21 +132,21 @@ Goal: Send opt-out emails via SMTP with Jinja2 templates.
 
 ---
 
-## Phase 3 — Browser Engine (not started)
+## Phase 3 — Browser Engine ✅ Complete
 
-Files modified: `app/engine/browser_engine.py`, `app/db.py` (if needed)
+Files modified: `app/engine/browser_engine.py`, `app/db.py` (action serialization)
 Goal: Declarative Playwright form automation.
-- browser_engine.py: async Playwright runner
-- Loads broker's actions list from YAML and executes declaratively
-- screenshot action saves to /app/screenshots/{broker_id}_{timestamp}.png
-- Graceful failure: if a step throws, mark submission failed, save screenshot, continue to next broker
-- CapSolver integration behind feature flag (only runs if capsolver_api_key is set)
-- requires_profile_url — browser engine needs to search for the profile first before filling the form
-- requires_phone_verification — flags brokers that need live phone access (Whitepages, Addresses.com)
-- ownership_group + suppression_url — lets the engine skip redundant submissions
-- captcha_solvable — signals capsolver integration eligibility
-- processing_days — used by Phase 5 scheduler to know when to verify removal
-- Deliverable: docker compose run app python -m app.engine.browser_engine --broker spokeo --dry-run shows what actions would execute
+- ✅ browser_engine.py: async Playwright runner with action dispatcher (7 types)
+- ✅ `_serialize_actions()` / `_deserialize_actions()` in app/db.py to normalize actions at the DB boundary
+- ✅ Template resolution for `{{variable}}` placeholders from profile fields and extracted values
+- ✅ PeopleConnect group dedup: `run_broker_form` skips empty-action members; `run_form_batch` handles group-level dedup
+- ✅ screenshot action saves to `/app/screenshots/{broker_id}_{timestamp}.png` (path parameterized for tests)
+- ✅ Graceful failure: if a step throws, mark submission failed, save screenshot, continue to next broker
+- ✅ CapSolver integration behind feature flag (`requires_captcha` + `config.captcha.api_key`)
+- ✅ Phone verification handling: actions execute, result includes verification note
+- ✅ `page=` parameter for testing with route interception
+- ✅ CLI: `python -m app.engine.browser_engine --dry-run [--broker NAME]`
+- ✅ 28 new tests, 130 total, 83% coverage
 
 ---
 
