@@ -1,18 +1,20 @@
+PY := .venv/bin/python
+
 .PHONY: lint type-check test check build run down import-brokers clean
 
 lint:
-	ruff check .
-	ruff format --check .
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
 
 fmt:
-	ruff format .
-	ruff check --fix .
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
 
 type-check:
-	mypy app/
+	$(PY) -m mypy app/
 
 test:
-	pytest
+	$(PY) -m pytest
 
 check: lint type-check test
 

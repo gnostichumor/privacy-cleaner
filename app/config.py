@@ -68,9 +68,10 @@ class CaptchaConfig(BaseModel):
 
 
 class OptionsConfig(BaseModel):
-    screenshot_on_error: bool = True
+    screenshot_on_error: bool = False
     dry_run: bool = False
     log_level: str = "INFO"
+    validate_urls: bool = True
 
 
 class Config(BaseModel):

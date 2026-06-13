@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import aiosqlite
@@ -14,6 +16,7 @@ from app.db import get_latest_submission, init_db, insert_broker
 from app.engine.browser_engine import (
     _build_screenshot_path,
     _resolve_template,
+    _validate_navigation_url,
     run_broker_form,
     run_form_batch,
 )
@@ -33,30 +36,38 @@ PROFILE = ProfileConfig(
 CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    options=OptionsConfig(dry_run=False),
+    options=OptionsConfig(dry_run=False, validate_urls=False),
 )
 
 DRY_RUN_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    options=OptionsConfig(dry_run=True),
+    options=OptionsConfig(dry_run=True, validate_urls=False),
 )
 
 CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
     captcha=CaptchaConfig(api_key="test-api-key"),
+    options=OptionsConfig(validate_urls=False),
+)
+
+SCREENSHOT_CONFIG = Config(
+    profile=PROFILE,
+    email=EmailConfig(smtp_host="localhost", smtp_port=587),
+    options=OptionsConfig(dry_run=False, screenshot_on_error=True, validate_urls=False),
 )
 
 NO_CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
     captcha=CaptchaConfig(api_key=""),
+    options=OptionsConfig(validate_urls=False),
 )
 
 
-def _form_broker(name: str, **overrides: object) -> dict[str, object]:
-    base: dict[str, object] = {"name": name, "method": "form", "actions": []}
+def _form_broker(name: str, **overrides: object) -> dict[str, Any]:
+    base: dict[str, Any] = {"name": name, "method": "form", "actions": []}
     base.update(overrides)
     return base
 
@@ -67,7 +78,7 @@ def _form_broker(name: str, **overrides: object) -> dict[str, object]:
 
 
 @pytest.fixture()
-async def db() -> aiosqlite.Connection:
+async def db() -> AsyncGenerator[aiosqlite.Connection, None]:
     async with aiosqlite.connect(":memory:") as conn:
         conn.row_factory = aiosqlite.Row
         await init_db(conn)
@@ -75,7 +86,7 @@ async def db() -> aiosqlite.Connection:
 
 
 @pytest.fixture()
-def tmp_screenshot_dir() -> str:
+def tmp_screenshot_dir() -> Generator[str, None, None]:
     with tempfile.TemporaryDirectory() as tmp:
         yield tmp
 
@@ -311,7 +322,7 @@ class TestRunBrokerFormViaPage:
     @requires_playwright
     async def test_extract_and_resolve_profile_url(self, db: aiosqlite.Connection) -> None:
         actions = [
-            {"type": "extract", "selector": ".result-item a"},
+            {"type": "extract", "selector": ".result-item a", "attribute": "href"},
             {"type": "fill", "selector": "input[name='profileUrl']", "value": "{{profile_url}}"},
         ]
         broker = _form_broker(
@@ -340,6 +351,9 @@ class TestRunBrokerFormViaPage:
                     screenshot_dir=tempfile.mkdtemp(),
                 )
                 assert result["status"] == "submitted"
+                # Verify the href was extracted and filled, not the inner text
+                filled = await page.input_value("input[name='profileUrl']")
+                assert filled == "https://example.com/profile/123"
             finally:
                 await browser.close()
 
@@ -471,7 +485,7 @@ class TestRunBrokerFormViaPage:
                 await run_broker_form(
                     broker,
                     PROFILE,
-                    CONFIG,
+                    SCREENSHOT_CONFIG,
                     db=db,
                     page=page,
                     screenshot_dir=tmp_screenshot_dir,
@@ -509,6 +523,44 @@ class TestRunBrokerFormViaPage:
 # ---------------------------------------------------------------------------
 # Full browser path tests (page=None)
 # ---------------------------------------------------------------------------
+
+
+class TestUnknownActionType:
+    @requires_playwright
+    async def test_unknown_action_type_records_failed(self, db: aiosqlite.Connection) -> None:
+        actions = [{"type": "nvaigate", "selector": "input", "value": "x"}]
+        broker = _form_broker(
+            "TypoTest", opt_out_url="https://test.example/optout", actions=actions
+        )
+        broker["id"] = await insert_broker(db, broker)
+
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://test.example/optout",
+                    lambda route: route.fulfill(
+                        status=200, content_type="text/html", body=_OPT_OUT_FORM_HTML
+                    ),
+                )
+                result = await run_broker_form(
+                    broker,
+                    PROFILE,
+                    CONFIG,
+                    db=db,
+                    page=page,
+                    screenshot_dir=tempfile.mkdtemp(),
+                )
+                assert result["status"] == "failed"
+                assert "Unknown action type" in result["error"]
+                latest = await get_latest_submission(db, broker["id"])
+                assert latest is not None
+                assert latest["status"] == "failed"
+            finally:
+                await browser.close()
 
 
 class TestRunBrokerFormFullBrowser:
@@ -588,7 +640,7 @@ class TestCaptchaHandling:
             actions=[{"type": "navigate", "value": "https://example.com"}],
         )
         broker["id"] = await insert_broker(db, broker)
-        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG, dry_run=True)
+        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG)
         assert result["status"] == "failed"
         assert "no API key" in result["error"]
 
@@ -600,6 +652,21 @@ class TestCaptchaHandling:
         )
         result = await run_broker_form(broker, PROFILE, DRY_RUN_CONFIG, dry_run=True)
         assert result["status"] == "dry_run"
+
+    async def test_dry_run_captcha_broker_returns_dry_run_not_failed(
+        self, db: aiosqlite.Connection
+    ) -> None:
+        broker = _form_broker(
+            "DryRunCaptcha",
+            requires_captcha=True,
+            actions=[{"type": "navigate", "value": "https://example.com"}],
+        )
+        broker["id"] = await insert_broker(db, broker)
+        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG, dry_run=True)
+        assert result["status"] == "dry_run"
+        # Verify no failed submission was written
+        latest = await get_latest_submission(db, broker["id"])
+        assert latest is None
 
     async def test_captcha_preflight_records_submission_in_db(
         self, db: aiosqlite.Connection
@@ -624,8 +691,8 @@ class TestCaptchaHandling:
 
 
 class TestRunFormBatch:
-    async def _seed_form_db(self, db: aiosqlite.Connection) -> list[dict[str, object]]:
-        brokers: list[dict[str, object]] = [
+    async def _seed_form_db(self, db: aiosqlite.Connection) -> list[dict[str, Any]]:
+        brokers: list[dict[str, Any]] = [
             _form_broker(
                 "BeenVerified",
                 ownership_group="PeopleConnect",
@@ -659,7 +726,7 @@ class TestRunFormBatch:
     async def test_peopleconnect_dedup_leader_runs_others_skipped(
         self, db: aiosqlite.Connection
     ) -> None:
-        await self._seed_form_db(db)
+        brokers = await self._seed_form_db(db)
         from app.config import ScheduleConfig
 
         config = Config(
@@ -675,6 +742,12 @@ class TestRunFormBatch:
         assert statuses.get("TruthFinder") == "skipped"
         assert statuses["Spokeo"] == "dry_run"
         assert statuses["PeekYou"] == "dry_run"
+
+        # Verify skipped submissions persisted in DB
+        intelius = next(b for b in brokers if b["name"] == "Intelius")
+        latest = await get_latest_submission(db, intelius["id"])
+        assert latest is not None
+        assert latest["status"] == "skipped"
 
     async def test_batch_handles_individual_failure(self, db: aiosqlite.Connection) -> None:
         await self._seed_form_db(db)
@@ -744,10 +817,57 @@ class TestTemplateResolution:
         result = _resolve_template("{{unknown}}", PROFILE, {})
         assert result == "{{unknown}}"
 
+    def test_address_city_resolved(self) -> None:
+        result = _resolve_template("{{city}}", PROFILE, {})
+        assert result == "SF"
+
+    def test_address_state_resolved(self) -> None:
+        result = _resolve_template("{{state}}", PROFILE, {})
+        assert result == "CA"
+
+    def test_address_street_resolved(self) -> None:
+        result = _resolve_template("{{street}}", PROFILE, {})
+        assert result == "123 Main St"
+
+    def test_address_zip_resolved(self) -> None:
+        result = _resolve_template("{{zip}}", PROFILE, {})
+        assert result == "94102"
+
 
 # ---------------------------------------------------------------------------
 # Screenshot path tests
 # ---------------------------------------------------------------------------
+
+
+class TestURLValidation:
+    _VALIDATE_CONFIG = Config(
+        profile=PROFILE,
+        email=EmailConfig(smtp_host="localhost", smtp_port=587),
+        options=OptionsConfig(validate_urls=True),
+    )
+
+    async def test_http_url_blocked(self) -> None:
+        with pytest.raises(ValueError, match="must use https://"):
+            await _validate_navigation_url("http://example.com/optout", self._VALIDATE_CONFIG)
+
+    async def test_localhost_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://localhost/optout", self._VALIDATE_CONFIG)
+
+    async def test_loopback_ip_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://127.0.0.1/optout", self._VALIDATE_CONFIG)
+
+    async def test_rfc1918_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://192.168.1.1/optout", self._VALIDATE_CONFIG)
+
+    async def test_link_local_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://169.254.169.254/optout", self._VALIDATE_CONFIG)
+
+    async def test_https_public_url_allowed(self) -> None:
+        await _validate_navigation_url("https://example.com/optout", self._VALIDATE_CONFIG)
 
 
 class TestScreenshotPath:
