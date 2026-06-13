@@ -73,13 +73,11 @@ def _resolve_template(value: str, profile: ProfileConfig, extracted: dict[str, s
 async def _solve_captcha_if_needed(
     broker: dict[str, Any],
     config: Config,
+    page: Any,
 ) -> str | None:
     """Try to solve a CAPTCHA on the current page.
 
     Returns the ``gRecaptchaResponse`` token on success, or ``None``.
-    Only runs when *broker* has ``requires_captcha`` and an API key is
-    configured.  ``capsolver.solve()`` is synchronous — keep this helper
-    self-contained so callers can move it to ``asyncio.to_thread()`` later.
     """
     if not broker.get("requires_captcha"):
         return None
@@ -95,14 +93,31 @@ async def _solve_captcha_if_needed(
 
         capsolver.api_key = config.captcha.api_key
 
-        # capsolver.solve() is synchronous — acceptable for Phase 3; wrap
-        # in asyncio.to_thread() if it becomes a problem.
-        solution = capsolver.solve(
+        website_url = page.url
+        sitekey: str | None = await page.evaluate(
+            """() => {
+                const el = document.querySelector('[data-sitekey]');
+                return el ? el.getAttribute('data-sitekey') : null;
+            }"""
+        )
+        if not sitekey:
+            sitekey = await page.evaluate(
+                """() => {
+                    const src = document.querySelector('.g-recaptcha')?.getAttribute('data-sitekey');
+                    return src || null;
+                }"""
+            )
+        if not sitekey:
+            logger.warning("No sitekey found on page for %s", broker["name"])
+            return None
+
+        solution = await asyncio.to_thread(
+            capsolver.solve,
             {
                 "type": "ReCaptchaV2TaskProxyLess",
-                "websiteURL": "",  # filled by caller from page.url
-                "websiteKey": "",  # filled by caller
-            }
+                "websiteURL": website_url,
+                "websiteKey": sitekey,
+            },
         )
         token = solution.get("gRecaptchaResponse", "")
         logger.info("CAPTCHA solved for %s", broker["name"])
@@ -315,7 +330,7 @@ async def _execute_actions_on_page(
     # CAPTCHA solving (metadata-driven)
     if broker.get("requires_captcha") and config.captcha.api_key:
         try:
-            captcha_token = await _solve_captcha_if_needed(broker, config)
+            captcha_token = await _solve_captcha_if_needed(broker, config, page)
             if captcha_token is None:
                 raise RuntimeError("CAPTCHA required but solving returned no token")
             await page.evaluate(
