@@ -808,6 +808,33 @@ class TestTemplateResolution:
         result = _resolve_template("{{unknown}}", PROFILE, {})
         assert result == "{{unknown}}"
 
+    def test_address_city_resolved(self) -> None:
+        result = _resolve_template("{{city}}", PROFILE, {})
+        assert result == "SF"
+
+    def test_address_state_resolved(self) -> None:
+        result = _resolve_template("{{state}}", PROFILE, {})
+        assert result == "CA"
+
+    def test_address_street_resolved(self) -> None:
+        result = _resolve_template("{{street}}", PROFILE, {})
+        assert result == "123 Main St"
+
+    def test_address_zip_resolved(self) -> None:
+        result = _resolve_template("{{zip}}", PROFILE, {})
+        assert result == "94102"
+
+    def test_address_vars_empty_when_no_addresses(self) -> None:
+        profile = ProfileConfig(
+            first_name="Jane",
+            last_name="Doe",
+            email="jane.doe@example.com",
+            phone="555-0100",
+            addresses=[],
+        )
+        result = _resolve_template("{{city}}", profile, {})
+        assert result == ""
+
 
 # ---------------------------------------------------------------------------
 # Screenshot path tests

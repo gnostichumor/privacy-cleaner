@@ -29,6 +29,14 @@ _TEMPLATE_RE = re.compile(r"\{\{(\w+)\}\}")
 # ProfileConfig fields that correspond to template variables
 _PROFILE_FIELDS = frozenset(ProfileConfig.model_fields.keys())
 
+# Address fields mapped from profile.addresses[0]
+_ADDRESS_FIELD_ATTRS = {
+    "city": "city",
+    "state": "state",
+    "street": "street",
+    "zip": "zip",
+}
+
 
 def _build_screenshot_path(screenshot_dir: str, broker_id: int | None, ts_iso: str) -> str:
     """Build a deterministic screenshot path rooted at *screenshot_dir*."""
@@ -46,6 +54,10 @@ def _resolve_template(value: str, profile: ProfileConfig, extracted: dict[str, s
             return extracted[var]
         if var in _PROFILE_FIELDS:
             return str(getattr(profile, var))
+        if var in _ADDRESS_FIELD_ATTRS:
+            if profile.addresses:
+                return str(getattr(profile.addresses[0], _ADDRESS_FIELD_ATTRS[var]))
+            return ""
         if var == "profile_url":
             return extracted.get("profile_url", "")
         return m.group(0)
