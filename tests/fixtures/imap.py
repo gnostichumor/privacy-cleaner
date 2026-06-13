@@ -117,7 +117,7 @@ def _get_header_only(msg: dict[str, str]) -> bytes:
 
 def _get_raw_rfc822(msg: dict[str, str], message_parts: bytes) -> bytes:
     """Dispatch between full message and header-only based on message_parts."""
-    if b"HEADER" in message_parts.upper() and b"BODY" not in message_parts.upper():
+    if b"HEADER" in message_parts.upper():
         return _get_header_only(msg)
     return _get_rfc822_raw(msg)
 
