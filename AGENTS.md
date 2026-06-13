@@ -35,7 +35,7 @@ app/email_templates.py # 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMAT
 app/logging_config.py  # setup_logging() — structured stdout logging ✓
 app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
 app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
-app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib (stub — Phase 4)
+app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib; domain matching helpers (Phase 4 in progress)
 app/scheduler.py       # APScheduler monthly cron (stub — Phase 5, callable, logs intent)
 app/web/routes.py      # APIRouter: /health live ✓ (dashboard routes in Phase 6)
 migrations/            # Alembic: env.py (DATABASE_URL override) + versions/8458da365fd4 (initial_schema) ✓
@@ -52,6 +52,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
 | `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, `_validate_navigation_url()`, `_sanitize_error()`, `_record_failed_submission()`, `_failed_result()`, `_block_private_requests()`, CLI (--dry-run, --broker) | 42 | 76% |
+| `app/engine/inbox_monitor.py` | `_extract_domain_from_email()`, `_extract_domain_from_url()`, `_match_brokers_by_domain()` (monitor_inbox stub) | 28 | 97% |
 | `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager), `get_config()` (dependency), `_config`, `_db` | 5 | 67% |
 | `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |

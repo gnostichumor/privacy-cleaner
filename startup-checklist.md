@@ -23,7 +23,8 @@
   - `scripts/import_brokers.py` — Seeds DB from `data/brokers.yaml` with error handling
   - Alembic migration `8458da365fd4` (initial_schema) — manual DDL, upgrade/downgrade tested
   - `data/brokers.yaml` — 30 brokers (10 email, 15 form, 5 manual)
-- Remaining engine module (`inbox_monitor.py`) and `scheduler.py` are async stubs.
+- `inbox_monitor.py` has domain matching helpers (`_extract_domain_from_email`, `_extract_domain_from_url`, `_match_brokers_by_domain`); `monitor_inbox()` still a stub.
+  - `scheduler.py` is an async stub.
 - Docker base image is `mcr.microsoft.com/playwright/python:v1.44.0-jammy` (Playwright + Python 3.12 bundled).
 - Config is mounted at `/app/config.yaml:ro` inside the container. State DB at `/app/state.db`.
 - Screenshots saved to `/app/screenshots/` (opt-in via `screenshot_on_error: true`; parameterized, overridable in tests).
