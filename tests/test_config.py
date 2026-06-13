@@ -56,6 +56,7 @@ def test_config_loads_and_returns_correct_types() -> None:
     assert config.email.smtp_host == "smtp.example.com"
     assert config.email.smtp_port == 587
     # defaults
+    assert config.email.imap_poll_interval_seconds == 900
     assert config.email.default_template == "TEMPLATE_GENERIC"
     assert config.schedule.cron == "0 9 1 * *"
     assert config.schedule.batch_size == 10
@@ -284,3 +285,42 @@ def test_overridden_schedule_values() -> None:
     assert config.schedule.batch_size == 20
     assert config.schedule.inter_request_delay_seconds == 10
     assert config.schedule.re_lists_after_days == 60
+
+
+def test_imap_poll_interval_defaults_to_900_when_omitted() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.email.imap_poll_interval_seconds == 900
+
+
+def test_imap_poll_interval_override() -> None:
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {
+            "smtp_host": "smtp.example.com",
+            "imap_poll_interval_seconds": 300,
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+    assert config.email.imap_poll_interval_seconds == 300
