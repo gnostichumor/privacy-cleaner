@@ -30,9 +30,9 @@ _TEMPLATE_RE = re.compile(r"\{\{(\w+)\}\}")
 _PROFILE_FIELDS = frozenset(ProfileConfig.model_fields.keys())
 
 
-def _build_screenshot_path(screenshot_dir: str, broker_id: object, ts_iso: str) -> str:
+def _build_screenshot_path(screenshot_dir: str, broker_id: int | None, ts_iso: str) -> str:
     """Build a deterministic screenshot path rooted at *screenshot_dir*."""
-    suffix = ts_iso.replace(":", "").replace("-", "").replace("T", "T")
+    suffix = ts_iso.replace(":", "").replace("-", "")
     name = f"broker_{broker_id}_{suffix}.png"
     return str(Path(screenshot_dir) / name)
 
