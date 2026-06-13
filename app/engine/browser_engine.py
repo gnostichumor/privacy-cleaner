@@ -196,13 +196,6 @@ async def run_broker_form(
             "error": "Covered by PeopleConnect group leader submission",
         }
 
-    # --- CAPTCHA pre-flight check (no browser needed) --------------------
-    if broker.get("requires_captcha") and not config.captcha.api_key:
-        error_msg = "CAPTCHA required but no API key configured"
-        logger.warning("%s: %s", broker_name, error_msg)
-        await _record_failed_submission(db, broker_id, broker_name, error_msg)
-        return _failed_result(broker_id, broker_name, error_msg)
-
     # --- Dry run -----------------------------------------------------------
     if dry_run:
         action_types = [a["type"] for a in actions]
@@ -217,6 +210,13 @@ async def run_broker_form(
             "status": "dry_run",
             "actions": action_types,
         }
+
+    # --- CAPTCHA pre-flight check (no browser needed) --------------------
+    if broker.get("requires_captcha") and not config.captcha.api_key:
+        error_msg = "CAPTCHA required but no API key configured"
+        logger.warning("%s: %s", broker_name, error_msg)
+        await _record_failed_submission(db, broker_id, broker_name, error_msg)
+        return _failed_result(broker_id, broker_name, error_msg)
 
     # --- Real execution ----------------------------------------------------
     extracted: dict[str, str] = {}

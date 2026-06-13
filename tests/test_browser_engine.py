@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import aiosqlite
@@ -55,8 +57,8 @@ NO_CAPTCHA_CONFIG = Config(
 )
 
 
-def _form_broker(name: str, **overrides: object) -> dict[str, object]:
-    base: dict[str, object] = {"name": name, "method": "form", "actions": []}
+def _form_broker(name: str, **overrides: object) -> dict[str, Any]:
+    base: dict[str, Any] = {"name": name, "method": "form", "actions": []}
     base.update(overrides)
     return base
 
@@ -67,7 +69,7 @@ def _form_broker(name: str, **overrides: object) -> dict[str, object]:
 
 
 @pytest.fixture()
-async def db() -> aiosqlite.Connection:
+async def db() -> AsyncGenerator[aiosqlite.Connection, None]:
     async with aiosqlite.connect(":memory:") as conn:
         conn.row_factory = aiosqlite.Row
         await init_db(conn)
@@ -75,7 +77,7 @@ async def db() -> aiosqlite.Connection:
 
 
 @pytest.fixture()
-def tmp_screenshot_dir() -> str:
+def tmp_screenshot_dir() -> Generator[str, None, None]:
     with tempfile.TemporaryDirectory() as tmp:
         yield tmp
 
@@ -588,7 +590,7 @@ class TestCaptchaHandling:
             actions=[{"type": "navigate", "value": "https://example.com"}],
         )
         broker["id"] = await insert_broker(db, broker)
-        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG, dry_run=True)
+        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG)
         assert result["status"] == "failed"
         assert "no API key" in result["error"]
 
@@ -600,6 +602,21 @@ class TestCaptchaHandling:
         )
         result = await run_broker_form(broker, PROFILE, DRY_RUN_CONFIG, dry_run=True)
         assert result["status"] == "dry_run"
+
+    async def test_dry_run_captcha_broker_returns_dry_run_not_failed(
+        self, db: aiosqlite.Connection
+    ) -> None:
+        broker = _form_broker(
+            "DryRunCaptcha",
+            requires_captcha=True,
+            actions=[{"type": "navigate", "value": "https://example.com"}],
+        )
+        broker["id"] = await insert_broker(db, broker)
+        result = await run_broker_form(broker, PROFILE, NO_CAPTCHA_CONFIG, dry_run=True)
+        assert result["status"] == "dry_run"
+        # Verify no failed submission was written
+        latest = await get_latest_submission(db, broker["id"])
+        assert latest is None
 
     async def test_captcha_preflight_records_submission_in_db(
         self, db: aiosqlite.Connection
@@ -624,8 +641,8 @@ class TestCaptchaHandling:
 
 
 class TestRunFormBatch:
-    async def _seed_form_db(self, db: aiosqlite.Connection) -> list[dict[str, object]]:
-        brokers: list[dict[str, object]] = [
+    async def _seed_form_db(self, db: aiosqlite.Connection) -> list[dict[str, Any]]:
+        brokers: list[dict[str, Any]] = [
             _form_broker(
                 "BeenVerified",
                 ownership_group="PeopleConnect",
