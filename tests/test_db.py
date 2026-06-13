@@ -466,6 +466,23 @@ async def test_get_eligible_brokers_returns_list_actions(db: aiosqlite.Connectio
 
 
 @pytest.mark.asyncio
+async def test_deserialize_empty_string_actions(db: aiosqlite.Connection) -> None:
+    """_deserialize_actions('') should return []."""
+    # Insert a broker with actions="" via raw SQL to bypass _serialize_actions
+    await db.execute(
+        "INSERT INTO brokers (name, method, actions) VALUES (?, ?, ?)",
+        ("EmptyActions", "form", ""),
+    )
+    await db.commit()
+    cursor = await db.execute("SELECT id FROM brokers WHERE name = ?", ("EmptyActions",))
+    row = await cursor.fetchone()
+    assert row is not None
+    broker = await get_broker(db, row[0])
+    assert broker is not None
+    assert broker["actions"] == []
+
+
+@pytest.mark.asyncio
 async def test_get_all_brokers_returns_list_actions(db: aiosqlite.Connection) -> None:
     actions = [{"type": "click", "selector": ".btn"}]
     await insert_broker(db, _sample_broker("A1", method="form", actions=actions))

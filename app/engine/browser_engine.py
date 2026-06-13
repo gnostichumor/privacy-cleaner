@@ -101,6 +101,49 @@ async def _solve_captcha_if_needed(
 
 
 # ---------------------------------------------------------------------------
+# Internal: failure submission helper
+# ---------------------------------------------------------------------------
+
+
+async def _record_failed_submission(
+    db: Any,
+    broker_id: int | None,
+    broker_name: str,
+    error_msg: str,
+    submitted_at: str | None = None,
+) -> None:
+    """Record a failed submission, preserving the original error if DB write fails."""
+    if db is None or broker_id is None:
+        return
+    try:
+        await insert_submission(
+            db,
+            {
+                "broker_id": broker_id,
+                "status": "failed",
+                "error_message": error_msg,
+                **({"submitted_at": submitted_at} if submitted_at else {}),
+            },
+        )
+    except Exception as db_exc:
+        logger.error("Failed to record submission for %s: %s", broker_name, db_exc)
+
+
+def _failed_result(
+    broker_id: int | None,
+    broker_name: str,
+    error_msg: str,
+) -> dict[str, Any]:
+    """Build a failed result dict."""
+    return {
+        "broker_id": broker_id,
+        "broker_name": broker_name,
+        "status": "failed",
+        "error": error_msg,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Single-broker form executor
 # ---------------------------------------------------------------------------
 
@@ -157,21 +200,8 @@ async def run_broker_form(
     if broker.get("requires_captcha") and not config.captcha.api_key:
         error_msg = "CAPTCHA required but no API key configured"
         logger.warning("%s: %s", broker_name, error_msg)
-        if db is not None and broker_id is not None:
-            await insert_submission(
-                db,
-                {
-                    "broker_id": broker_id,
-                    "status": "failed",
-                    "error_message": error_msg,
-                },
-            )
-        return {
-            "broker_id": broker_id,
-            "broker_name": broker_name,
-            "status": "failed",
-            "error": error_msg,
-        }
+        await _record_failed_submission(db, broker_id, broker_name, error_msg)
+        return _failed_result(broker_id, broker_name, error_msg)
 
     # --- Dry run -----------------------------------------------------------
     if dry_run:
@@ -208,24 +238,8 @@ async def run_broker_form(
         except Exception as exc:
             error_msg = str(exc)
             logger.error("%s: %s", broker_name, error_msg)
-            if db is not None and broker_id is not None:
-                try:
-                    await insert_submission(
-                        db,
-                        {
-                            "broker_id": broker_id,
-                            "status": "failed",
-                            "error_message": error_msg,
-                        },
-                    )
-                except Exception as db_exc:
-                    logger.error("Failed to record submission for %s: %s", broker_name, db_exc)
-            return {
-                "broker_id": broker_id,
-                "broker_name": broker_name,
-                "status": "failed",
-                "error": error_msg,
-            }
+            await _record_failed_submission(db, broker_id, broker_name, error_msg)
+            return _failed_result(broker_id, broker_name, error_msg)
 
     try:
         from playwright.async_api import async_playwright
@@ -251,24 +265,8 @@ async def run_broker_form(
     except Exception as exc:
         error_msg = str(exc)
         logger.error("%s: %s", broker_name, error_msg)
-        if db is not None and broker_id is not None:
-            try:
-                await insert_submission(
-                    db,
-                    {
-                        "broker_id": broker_id,
-                        "status": "failed",
-                        "error_message": error_msg,
-                    },
-                )
-            except Exception as db_exc:
-                logger.error("Failed to record submission for %s: %s", broker_name, db_exc)
-        return {
-            "broker_id": broker_id,
-            "broker_name": broker_name,
-            "status": "failed",
-            "error": error_msg,
-        }
+        await _record_failed_submission(db, broker_id, broker_name, error_msg)
+        return _failed_result(broker_id, broker_name, error_msg)
 
 
 # ---------------------------------------------------------------------------
@@ -324,23 +322,13 @@ async def _execute_actions_on_page(
                     broker_id,
                     datetime.now(UTC).isoformat(),
                 )
-                await page.screenshot(path=path)
-                logger.info("Error screenshot saved: %s", path)
-            if db is not None and broker_id is not None:
-                await insert_submission(
-                    db,
-                    {
-                        "broker_id": broker_id,
-                        "status": "failed",
-                        "error_message": error_msg,
-                    },
-                )
-            return {
-                "broker_id": broker_id,
-                "broker_name": broker_name,
-                "status": "failed",
-                "error": error_msg,
-            }
+                try:
+                    await page.screenshot(path=path)
+                    logger.info("Error screenshot saved: %s", path)
+                except Exception:
+                    logger.exception("Failed to save error screenshot")
+            await _record_failed_submission(db, broker_id, broker_name, error_msg)
+            return _failed_result(broker_id, broker_name, error_msg)
 
     # Action dispatcher
     for i, action in enumerate(actions):
@@ -390,21 +378,8 @@ async def _execute_actions_on_page(
                     logger.info("Error screenshot saved: %s", path)
                 except Exception:
                     logger.exception("Failed to save error screenshot")
-            if db is not None and broker_id is not None:
-                await insert_submission(
-                    db,
-                    {
-                        "broker_id": broker_id,
-                        "status": "failed",
-                        "error_message": error_msg,
-                    },
-                )
-            return {
-                "broker_id": broker_id,
-                "broker_name": broker_name,
-                "status": "failed",
-                "error": error_msg,
-            }
+            await _record_failed_submission(db, broker_id, broker_name, error_msg)
+            return _failed_result(broker_id, broker_name, error_msg)
 
     # Phone verification note
     if broker.get("requires_phone_verification"):
