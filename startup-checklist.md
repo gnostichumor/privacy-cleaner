@@ -8,13 +8,13 @@
 ## Verify you can run
 - [ ] `make lint` — ruff check + ruff format --check (passes clean)
 - [ ] `make type-check` — mypy app/ (passes clean; 13 source files)
-- [ ] `make test` — pytest with coverage (151 tests, 82% coverage)
+- [ ] `make test` — pytest with coverage (153 tests, 82% coverage)
 - [ ] `make check` — runs lint → type-check → test (full pre-commit gate)
 - [ ] `make fmt` — auto-formats code (ruff format + ruff check --fix)
 
 ## State awareness
-- **Phase 3 complete.** Foundation + email engine + browser engine implemented and tested.
-  - `app/config.py` — Pydantic v2 config models with `load_config()`
+- **Phase 4 in progress.** IMAP inbox monitor under development.
+  - `app/config.py` — Pydantic v2 config models with `load_config()`; `EmailConfig` has `imap_poll_interval_seconds` (default 900)
   - `app/db.py` — Full CRUD for brokers/submissions/confirmation_queue/runs + action serialization & schema validation (aiosqlite, parameterized SQL)
   - `app/email_templates.py` — 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMATION_REQUIRED)
   - `app/engine/email_engine.py` — SMTP sender via aiosmtplib: `send_optout_email()`, `send_batch()`, CLI
