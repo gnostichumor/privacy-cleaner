@@ -51,7 +51,7 @@ app/
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅
 │   ├── browser_engine.py   # Playwright form automation ✅
-│   └── inbox_monitor.py    # IMAP watcher; domain matching helpers
+│   └── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
 └── web/
     ├── routes.py      # APIRouter (/health live)
     └── static/        # (Phase 6 dashboard)
@@ -72,7 +72,7 @@ tests/
 ├── test_email_engine.py    # 16 tests
 ├── test_email_templates.py # 10 tests
 ├── test_browser_engine.py  # 42 tests
-├── test_inbox_monitor.py   # 28 tests
+├── test_inbox_monitor.py   # 51 tests
 ├── test_health.py          # 5 smoke tests
 └── fixtures/               # FakeSMTP, FakeIMAP, browser helpers
 ```
@@ -80,7 +80,7 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (182 tests, 83% coverage)
+make check     # lint → type-check → test (210 tests, 83% coverage)
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
