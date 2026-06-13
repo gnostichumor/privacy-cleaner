@@ -408,6 +408,151 @@ async def monitor_inbox(
 
 
 # ---------------------------------------------------------------------------
+# Confirmation queue processor (4.2)
+# ---------------------------------------------------------------------------
+
+
+async def _resolve_submission_id(db: Any, broker_domain: str) -> int | None:
+    """Match *broker_domain* against the broker table and find the most recent
+    pending/sent submission for any matching broker.
+
+    Returns the ``submission_id`` or ``None`` if no match is found.
+    """
+    from app.db import get_all_brokers  # late import avoids circular deps
+
+    brokers = await get_all_brokers(db)
+    matched = _match_brokers_by_domain(broker_domain, brokers)
+    if not matched:
+        logger.warning("Cannot resolve broker_domain=%s: no matching broker", broker_domain)
+        return None
+
+    broker_ids = [b["id"] for b in matched]
+    placeholders = ",".join("?" for _ in broker_ids)
+    cursor = await db.execute(
+        f"SELECT id FROM submissions WHERE broker_id IN ({placeholders}) "
+        "AND status IN ('pending','sent') ORDER BY submitted_at DESC LIMIT 1",
+        broker_ids,
+    )
+    row = await cursor.fetchone()
+    if row:
+        submission_id: int = row[0]
+        logger.debug("Resolved broker_domain=%s → submission_id=%d", broker_domain, submission_id)
+        return submission_id
+
+    logger.warning(
+        "Cannot resolve broker_domain=%s: no pending/sent submission for brokers %s",
+        broker_domain,
+        broker_ids,
+    )
+    return None
+
+
+async def process_confirmation_queue(
+    config: Config,
+    db: Any,
+    *,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Process the confirmation queue: click confirmation links, update submissions.
+
+    Polls every 60 seconds for new pending confirmations.  For each pending item:
+
+    1. Resolves ``None`` submission_id by matching ``broker_domain`` against
+       the broker table (skips items that cannot be resolved).
+    2. GETs the confirmation link via ``httpx.AsyncClient``
+       (30 s timeout, follow redirects).
+    3. On 2xx: marks the submission as ``confirmed`` and the confirmation
+       as ``processed``.
+    4. On non-2xx / timeout / error: increments the retry counter
+       (``increment_retry`` auto-sets ``status='exhausted'`` after 3 retries).
+
+    Args:
+        config: Application config (unused currently; reserved for future options).
+        db: aiosqlite database connection.
+        stop_event: Optional event to signal graceful shutdown.
+    """
+    import httpx
+
+    from app.db import (  # late import avoids circular deps
+        get_pending_confirmations,
+        increment_retry,
+        mark_confirmation_processed,
+        update_submission_status,
+    )
+
+    while not (stop_event and stop_event.is_set()):
+        try:
+            pendings = await get_pending_confirmations(db)
+            if pendings:
+                logger.info("Processing %d pending confirmation(s)", len(pendings))
+
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                for conf in pendings:
+                    conf_id: int = conf["id"]
+                    submission_id: int | None = conf.get("submission_id")
+
+                    # Resolve null submission_id
+                    if submission_id is None:
+                        submission_id = await _resolve_submission_id(db, conf["broker_domain"])
+                        if submission_id is not None:
+                            await db.execute(
+                                "UPDATE confirmation_queue SET submission_id = ? WHERE id = ?",
+                                (submission_id, conf_id),
+                            )
+                            await db.commit()
+                        else:
+                            logger.warning(
+                                "Confirmation %d: cannot resolve broker_domain=%s, skipping",
+                                conf_id,
+                                conf["broker_domain"],
+                            )
+                            continue
+
+                    # Click the confirmation link
+                    link = conf["confirmation_link"]
+                    try:
+                        response = await client.get(link)
+                        if 200 <= response.status_code < 300:
+                            await update_submission_status(db, submission_id, "confirmed")
+                            await mark_confirmation_processed(db, conf_id, "confirmed")
+                            logger.info(
+                                "Confirmation %d: link clicked OK (status=%d), "
+                                "submission %d confirmed",
+                                conf_id,
+                                response.status_code,
+                                submission_id,
+                            )
+                        else:
+                            await increment_retry(db, conf_id)
+                            logger.warning(
+                                "Confirmation %d: non-2xx response (status=%d), retried",
+                                conf_id,
+                                response.status_code,
+                            )
+                    except httpx.TimeoutException:
+                        await increment_retry(db, conf_id)
+                        logger.warning("Confirmation %d: request timed out, retried", conf_id)
+                    except Exception:
+                        await increment_retry(db, conf_id)
+                        logger.exception("Confirmation %d: unexpected error, retried", conf_id)
+
+        except Exception:
+            logger.exception("Error in confirmation queue processing cycle")
+
+        # Wait 60 s for next poll, checking stop_event
+        if stop_event:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=60)
+                break
+            except TimeoutError:
+                pass
+        else:
+            await asyncio.sleep(60)
+
+    logger.info("process_confirmation_queue stopped")
+
+
+# ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
 
@@ -417,7 +562,9 @@ if __name__ == "__main__":  # pragma: no cover
     import aiosqlite
 
     async def _cli() -> None:
-        parser = argparse.ArgumentParser(description="Monitor IMAP inbox for confirmation emails.")
+        parser = argparse.ArgumentParser(
+            description="IMAP inbox monitor and confirmation queue processor."
+        )
         parser.add_argument(
             "--dry-run", action="store_true", help="Preview matches without writing to DB."
         )
@@ -425,12 +572,17 @@ if __name__ == "__main__":  # pragma: no cover
             "--interval",
             type=int,
             default=None,
-            help="Override IMAP poll interval (seconds).",
+            help="Override poll interval in seconds.",
         )
         parser.add_argument(
             "--once",
             action="store_true",
             help="Run one poll cycle and exit (do not loop).",
+        )
+        parser.add_argument(
+            "--process-queue",
+            action="store_true",
+            help="Process the confirmation queue instead of monitoring the inbox.",
         )
         args = parser.parse_args()
 
@@ -446,7 +598,21 @@ if __name__ == "__main__":  # pragma: no cover
         async with aiosqlite.connect("/app/state.db") as db:
             await init_db(db)
 
-            if args.once:
+            if args.process_queue:
+                if args.once:
+                    await process_confirmation_queue(config, db)
+                    # Runs one cycle — but process_confirmation_queue loops internally.
+                    # For --once we need a single cycle, so we use a stop_event:
+                    stop = asyncio.Event()
+                    task = asyncio.create_task(
+                        process_confirmation_queue(config, db, stop_event=stop)
+                    )
+                    await asyncio.sleep(0.5)
+                    stop.set()
+                    await task
+                else:
+                    await process_confirmation_queue(config, db)
+            elif args.once:
                 # Single poll — connect, process, exit
                 email_cfg = config.email
                 from app.db import get_all_brokers

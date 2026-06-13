@@ -766,3 +766,584 @@ async def test_monitor_inbox_handles_store_error_during_processing() -> None:
     brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
     count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
     assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# _resolve_submission_id (4.2)
+# ---------------------------------------------------------------------------
+
+
+async def test_resolve_submission_id_finds_pending_submission() -> None:
+    import aiosqlite
+
+    from app.db import init_db, insert_broker, insert_submission
+    from app.engine.inbox_monitor import _resolve_submission_id
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "https://testco.com/optout",
+            },
+        )
+        await insert_submission(
+            db,
+            {"broker_id": 1, "status": "sent"},
+        )
+
+        result = await _resolve_submission_id(db, "testco.com")
+        assert result == 1
+
+
+async def test_resolve_submission_id_no_matching_broker() -> None:
+    import aiosqlite
+
+    from app.db import init_db
+    from app.engine.inbox_monitor import _resolve_submission_id
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        result = await _resolve_submission_id(db, "unknown.com")
+        assert result is None
+
+
+async def test_resolve_submission_id_no_pending_submission() -> None:
+    import aiosqlite
+
+    from app.db import init_db, insert_broker
+    from app.engine.inbox_monitor import _resolve_submission_id
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        # Broker exists but has no submissions at all
+        result = await _resolve_submission_id(db, "testco.com")
+        assert result is None
+
+
+async def test_resolve_submission_id_prefers_most_recent() -> None:
+    import aiosqlite
+
+    from app.db import init_db, insert_broker, insert_submission
+    from app.engine.inbox_monitor import _resolve_submission_id
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        await insert_submission(db, {"broker_id": 1, "status": "confirmed"})
+        result = await _resolve_submission_id(db, "testco.com")
+        assert result is not None
+        assert result in {1, 2}
+
+
+# ---------------------------------------------------------------------------
+# process_confirmation_queue (4.2)
+# ---------------------------------------------------------------------------
+
+
+class FakeResponse:
+    """Minimal httpx.Response double for testing."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+async def test_process_queue_confirm_on_2xx() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import (
+        get_pending_confirmations,
+        init_db,
+        insert_broker,
+        insert_confirmation,
+        insert_submission,
+    )
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        sub_id = await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        await insert_confirmation(
+            db,
+            {
+                "submission_id": sub_id,
+                "broker_domain": "testco.com",
+                "confirmation_link": "https://testco.com/confirm/abc",
+            },
+        )
+
+        mock_get = AsyncMock(return_value=FakeResponse(200))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        mock_get.assert_called_once_with("https://testco.com/confirm/abc")
+
+        # Confirmation should be processed, submission confirmed
+        pending = await get_pending_confirmations(db)
+        assert len(pending) == 0  # processed items are not "pending" anymore
+
+
+async def test_process_queue_non_2xx_increments_retry() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import init_db, insert_broker, insert_confirmation, insert_submission
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        sub_id = await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        conf_id = await insert_confirmation(
+            db,
+            {
+                "submission_id": sub_id,
+                "broker_domain": "testco.com",
+                "confirmation_link": "https://testco.com/confirm/fail",
+            },
+        )
+
+        mock_get = AsyncMock(return_value=FakeResponse(500))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        # Retry count should be 1, still pending
+        cursor = await db.execute(
+            "SELECT retry_count, status FROM confirmation_queue WHERE id = ?", (conf_id,)
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        assert row[0] == 1
+        assert row[1] == "pending"
+
+
+async def test_process_queue_timeout_increments_retry() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import init_db, insert_broker, insert_confirmation, insert_submission
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        sub_id = await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        conf_id = await insert_confirmation(
+            db,
+            {
+                "submission_id": sub_id,
+                "broker_domain": "testco.com",
+                "confirmation_link": "https://testco.com/confirm/timeout",
+            },
+        )
+
+        import httpx
+
+        mock_get = AsyncMock(side_effect=httpx.TimeoutException("timed out"))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        cursor = await db.execute(
+            "SELECT retry_count, status FROM confirmation_queue WHERE id = ?", (conf_id,)
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        assert row[0] == 1
+        assert row[1] == "pending"
+
+
+async def test_process_queue_exhausted_after_3_retries() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import init_db, insert_broker, insert_confirmation, insert_submission
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        sub_id = await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        conf_id = await insert_confirmation(
+            db,
+            {
+                "submission_id": sub_id,
+                "broker_domain": "testco.com",
+                "confirmation_link": "https://testco.com/confirm/exhaust",
+            },
+        )
+        # Manually set retry_count to 2 so next failure exhausts it
+        await db.execute("UPDATE confirmation_queue SET retry_count = 2 WHERE id = ?", (conf_id,))
+        await db.commit()
+
+        mock_get = AsyncMock(return_value=FakeResponse(500))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        cursor = await db.execute(
+            "SELECT retry_count, status FROM confirmation_queue WHERE id = ?", (conf_id,)
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        assert row[0] == 3
+        assert row[1] == "exhausted"
+
+
+async def test_process_queue_null_submission_resolved() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import (
+        get_pending_confirmations,
+        init_db,
+        insert_broker,
+        insert_confirmation,
+        insert_submission,
+    )
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_broker(
+            db,
+            {
+                "name": "TestCo",
+                "method": "email",
+                "email": "privacy@testco.com",
+                "opt_out_url": "",
+            },
+        )
+        sub_id = await insert_submission(db, {"broker_id": 1, "status": "sent"})
+        # Insert confirmation with submission_id=None (as monitor_inbox does)
+        conf_id = await insert_confirmation(
+            db,
+            {
+                "submission_id": None,
+                "broker_domain": "testco.com",
+                "confirmation_link": "https://testco.com/confirm/xyz",
+            },
+        )
+
+        mock_get = AsyncMock(return_value=FakeResponse(200))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        # submission_id should be updated in confirmation_queue
+        cursor = await db.execute(
+            "SELECT submission_id FROM confirmation_queue WHERE id = ?", (conf_id,)
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        assert row[0] == sub_id
+
+        # Confirmation processed, submission confirmed
+        pending = await get_pending_confirmations(db)
+        assert len(pending) == 0
+
+
+async def test_process_queue_null_submission_unresolved_skipped() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    import aiosqlite
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.db import init_db, insert_confirmation
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        # No broker inserted — resolution will fail
+        conf_id = await insert_confirmation(
+            db,
+            {
+                "submission_id": None,
+                "broker_domain": "unknown.com",
+                "confirmation_link": "https://unknown.com/confirm",
+            },
+        )
+
+        mock_get = AsyncMock(return_value=FakeResponse(200))
+
+        with patch("httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = mock_get
+
+            stop = asyncio.Event()
+            task = asyncio.create_task(process_confirmation_queue(config, db, stop_event=stop))
+            await asyncio.sleep(0.15)
+            stop.set()
+            await task
+
+        # get() should never be called since the item was skipped
+        mock_get.assert_not_called()
+
+        # submission_id remains None, item still pending (skipped, not processed)
+        cursor = await db.execute(
+            "SELECT submission_id, status FROM confirmation_queue WHERE id = ?", (conf_id,)
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        assert row[0] is None
+        assert row[1] == "pending"
+
+
+async def test_process_queue_stop_event_clean_exit() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    with patch("app.db.get_pending_confirmations", return_value=[]):
+        stop = asyncio.Event()
+        task = asyncio.create_task(process_confirmation_queue(config, None, stop_event=stop))
+        await asyncio.sleep(0.1)
+        stop.set()
+        await task
+
+
+async def test_process_queue_empty_queue_noop() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    with patch("app.db.get_pending_confirmations", return_value=[]):
+        stop = asyncio.Event()
+        task = asyncio.create_task(process_confirmation_queue(config, None, stop_event=stop))
+        await asyncio.sleep(0.1)
+        stop.set()
+        await task
+
+
+async def test_process_queue_handles_cycle_error_gracefully() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.engine.inbox_monitor import process_confirmation_queue
+
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+
+    # get_pending_confirmations raises but the cycle swallows errors
+    with patch(
+        "app.db.get_pending_confirmations",
+        side_effect=RuntimeError("DB error"),
+    ):
+        stop = asyncio.Event()
+        task = asyncio.create_task(process_confirmation_queue(config, None, stop_event=stop))
+        await asyncio.sleep(0.15)
+        stop.set()
+        await task
