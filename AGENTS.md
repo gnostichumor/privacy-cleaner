@@ -48,10 +48,10 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
 | `app/config.py` | `load_config(path) → Config`, `Config`, `ProfileConfig`, `EmailConfig`, `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 14 | 99% |
-| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `_serialize_actions()`, `_deserialize_actions()` | 31 | 95% |
+| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 40 | 95% |
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
-| `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, CLI (--dry-run, --broker) | 28 | 76% |
+| `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, `_validate_navigation_url()`, `_sanitize_error()`, `_record_failed_submission()`, `_failed_result()`, `_block_private_requests()`, CLI (--dry-run, --broker) | 42 | 76% |
 | `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager), `get_config()` (dependency), `_config`, `_db` | 5 | 67% |
 | `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
@@ -67,13 +67,16 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - CAPTCHA handling is metadata-driven via `requires_captcha` field (no `captcha` action type)
 
 ### Browser engine details (`app/engine/browser_engine.py`)
-- **Action dispatcher** supports 7 types: navigate, fill, click, wait, select_option, screenshot, extract
-- **Template resolution** replaces `{{variable}}` placeholders from profile fields and extracted values
-- **`{{profile_url}}`** is resolved from prior `extract` actions, not from ProfileConfig
-- **PeopleConnect dedup**: `run_broker_form()` skips members with empty actions; `run_form_batch()` handles group-level dedup
-- **CAPTCHA**: metadata-driven via `requires_captcha` + `config.captcha.api_key`; pre-flight check before browser launch
+- **Action dispatcher** supports 7 types: navigate, fill, click, wait, select_option, screenshot, extract. Unknown types raise `ValueError`.
+- **Template resolution** replaces `{{variable}}` placeholders from profile fields, address fields (`{{city}}`, `{{state}}`, `{{street}}`, `{{zip}}` from `profile.addresses[0]`), and extracted values
+- **`{{profile_url}}`** is resolved from prior `extract` actions. `extract` supports `attribute: "href"` for link URLs instead of `inner_text`.
+- **PeopleConnect dedup**: `run_broker_form()` skips members with empty actions; `run_form_batch()` handles group-level dedup and persists `skipped` submissions for non-leaders
+- **CAPTCHA**: metadata-driven via `requires_captcha` + `config.captcha.api_key`; extracts sitekey from page, passes real `websiteURL`/`websiteKey`, wraps `capsolver.solve()` in `asyncio.to_thread()`
+- **SSRF protection**: `_validate_navigation_url()` enforces https-only + DNS-based private IP blocking (loopback, RFC1918, link-local). `_block_private_requests()` adds Playwright route-level blocking for IP-literal destinations. Configurable via `config.options.validate_urls`.
+- **PII redaction**: `_sanitize_error()` redacts emails, phones, SSNs, CAPTCHA tokens, API keys, and addresses before DB writes. `_record_failed_submission()` helper deduplicates failure recording with DB exception guards.
+- **Screenshots off by default**: `OptionsConfig.screenshot_on_error` defaults to `False` (opt-in). Use `validate_urls=False` for test environments.
 - **Phone verification**: actions execute normally, result includes "Phone verification required" note
-- **Action serialization**: `_serialize_actions()` / `_deserialize_actions()` in `app/db.py` normalize the TEXT column boundary; engine always receives `list[dict]`
+- **Action serialization**: `_serialize_actions()` / `_deserialize_actions()` / `_validate_actions()` in `app/db.py` normalize, parse, and schema-validate the TEXT column; engine always receives validated `list[dict]`
 - **Screenshot paths** parameterized via `screenshot_dir` (default `/app/screenshots`; overridable for tests)
 - **Testing**: `page=` parameter allows tests to inject a pre-configured Playwright Page with route interception
 
@@ -106,7 +109,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - `tests/test_broker_actions.py` loads `data/brokers.yaml` and validates actions structure (12 tests).
 - `tests/test_email_engine.py` patches `aiosmtplib.SMTP` with `FakeSMTP` for SMTP tests.
 - `tests/test_email_templates.py` validates all 3 templates render, substitute, and are plain-text.
-- `tests/test_browser_engine.py` uses real Playwright with route interception via `page=` parameter; 28 tests covering action dispatcher, template resolution, PeopleConnect dedup, CAPTCHA pre-flight, batch logic, and error paths.
+- `tests/test_browser_engine.py` uses real Playwright with route interception via `page=` parameter; 42 tests covering action dispatcher, template resolution, address variables, PeopleConnect dedup, CAPTCHA pre-flight, SSRF URL validation, unknown action types, extract href, dry-run semantics, batch logic, and error paths.
 
 ## Bead dependency graph
 
@@ -123,3 +126,4 @@ Phase 6: depends on 1.2, 1.4
 - Non-root appuser setup in Dockerfile (UID 1001, group appuser)
 - `pyproject.toml` tool config sections without updating this file
 - Docker base image (`mcr.microsoft.com/playwright/python:v1.44.0-jammy`) — includes Playwright + Python 3.12
+- `Makefile` `PY` variable — must reference `.venv/bin/python` for self-contained tool resolution

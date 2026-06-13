@@ -43,7 +43,7 @@ Single Docker container (FastAPI + aiosqlite + Playwright). Async throughout, ra
 ```
 app/
 ├── config.py          # Pydantic v2 models, load_config()
-├── db.py              # DDL + 20 CRUD functions + action serialization (aiosqlite)
+├── db.py              # DDL + 20 CRUD functions + action serialization & schema validation (aiosqlite)
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Structured stdout logging
@@ -64,14 +64,14 @@ scripts/
 
 tests/
 ├── test_config.py          # 14 tests
-├── test_db.py              # 31 tests (including action serialization)
+├── test_db.py              # 40 tests (including action serialization & schema validation)
 ├── test_main.py            # 5 tests
 ├── test_migrations.py      # 3 tests
 ├── test_import_brokers.py  # 4 tests
 ├── test_broker_actions.py  # 12 tests
 ├── test_email_engine.py    # 16 tests
 ├── test_email_templates.py # 10 tests
-├── test_browser_engine.py  # 28 tests
+├── test_browser_engine.py  # 42 tests
 ├── test_health.py          # 5 smoke tests
 └── fixtures/               # FakeSMTP, FakeIMAP, browser helpers
 ```
@@ -79,7 +79,7 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (130 tests, 83% coverage)
+make check     # lint → type-check → test (151 tests, 82% coverage)
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
