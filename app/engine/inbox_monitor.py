@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+import re
+from email import message_from_bytes
+from email.message import Message
+from email.utils import parseaddr
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
+
+if TYPE_CHECKING:
+    from app.config import Config
+
+HttpsUrlPattern = re.compile(r"https://[^\s<>\"']+")
 
 logger = logging.getLogger(__name__)
 
@@ -75,10 +85,388 @@ def _match_brokers_by_domain(
 
 
 # ---------------------------------------------------------------------------
-# Core monitor (stub — implemented in Bead 4.1c)
+# MIME parsing utilities (4.1c)
 # ---------------------------------------------------------------------------
 
 
-async def monitor_inbox(*args: object, **kwargs: object) -> None:
-    """Placeholder — logs intent only."""
-    logging.getLogger(__name__).info("inbox_monitor stub — not yet implemented")
+def _extract_sender_domain(message: Message) -> str | None:
+    """Extract the domain from the ``From`` header of an email ``Message``.
+
+    Handles raw addresses (``privacy@spokeo.com``) and display-name
+    formats (``"Spokeo Privacy" <privacy@spokeo.com>``).
+    """
+    from_header = message["From"]
+    if not from_header:
+        return None
+    _name, addr = parseaddr(from_header)
+    if not addr:
+        return None
+    return _extract_domain_from_email(addr)
+
+
+def _extract_plain_body(message: Message) -> str:
+    """Extract the plain-text body from a parsed MIME message.
+
+    Handles:
+    - ``multipart/alternative``: walks parts, prefers ``text/plain``
+    - ``text/plain`` with base64 or quoted-printable encoding: uses
+      ``get_payload(decode=True)`` which the stdlib handles automatically.
+    - Fallback charset: ``utf-8`` when no charset declared.
+    """
+    if message.is_multipart():
+        for part in message.walk():
+            if part.get_content_type() == "text/plain":
+                payload = part.get_payload(decode=True)
+                if not payload:
+                    continue
+                if isinstance(payload, bytes):
+                    charset = part.get_content_charset() or "utf-8"
+                    return payload.decode(charset, errors="replace")
+        return ""
+    else:
+        payload = message.get_payload(decode=True)
+        if not payload:
+            return ""
+        if isinstance(payload, bytes):
+            charset = message.get_content_charset() or "utf-8"
+            return payload.decode(charset, errors="replace")
+        return ""
+
+
+def _find_confirmation_link(body: str) -> str | None:
+    """Return the first ``https://`` URL found in *body*, or ``None``."""
+    match = HttpsUrlPattern.search(body)
+    return match.group(0) if match else None
+
+
+# ---------------------------------------------------------------------------
+# Core monitor (4.1c)
+# ---------------------------------------------------------------------------
+
+
+class _IMAPFatalError(Exception):
+    """Raised when IMAP connection cannot be established (auth/config failure)."""
+
+
+async def _connect_imap(host: str, port: int, user: str, password: str) -> Any:
+    """Connect to IMAP server via aioimaplib.
+
+    Returns the authenticated ``IMAP4_SSL`` client.
+
+    Raises:
+        ValueError: If *host* or *user* is empty.
+        _IMAPFatalError: On authentication failure (fatal).
+    """
+    import aioimaplib
+
+    if not host:
+        raise ValueError("IMAP host is required")
+    if not user:
+        raise ValueError("IMAP user is required")
+
+    imap = aioimaplib.IMAP4_SSL(host, port)
+    await imap.wait_hello_from_server()
+    response = await imap.login(user, password)
+    if response.result != "OK":
+        raise _IMAPFatalError(f"IMAP login failed: {response.result} {response.lines}")
+    logger.info("Connected to IMAP %s:%d as %s", host, port, user)
+    return imap
+
+
+async def _process_unseen_message(
+    imap: Any,
+    msg_id: str,
+    message: Message,
+    brokers: list[dict[str, Any]],
+    db: Any,
+    *,
+    dry_run: bool = False,
+) -> bool:
+    """Parse one unseen message, match broker, queue confirmation link.
+
+    Returns ``True`` if the message was matched and queued (or would be in
+    dry-run mode), ``False`` if skipped.
+    Inserts into ``confirmation_queue`` with ``submission_id=None``
+    (resolved in Bead 4.2). Marks message as SEEN in all cases.
+    """
+    sender_domain = _extract_sender_domain(message)
+    if not sender_domain:
+        logger.debug("Skipping message %s: no sender domain", msg_id)
+        await imap.store(msg_id, "+FLAGS", "\\Seen")
+        return False
+
+    matched = _match_brokers_by_domain(sender_domain, brokers)
+    if not matched:
+        logger.debug("Skipping message %s: domain %s not matched", msg_id, sender_domain)
+        await imap.store(msg_id, "+FLAGS", "\\Seen")
+        return False
+
+    body = _extract_plain_body(message)
+    if not body:
+        logger.debug("Skipping message %s: no plain-text body", msg_id)
+        await imap.store(msg_id, "+FLAGS", "\\Seen")
+        return False
+
+    link = _find_confirmation_link(body)
+    if not link:
+        logger.debug("Skipping message %s: no https:// link in body", msg_id)
+        await imap.store(msg_id, "+FLAGS", "\\Seen")
+        return False
+
+    subject = message["Subject"] or ""
+    from_addr = message["From"] or ""
+
+    if dry_run:
+        logger.info(
+            "DRY RUN — would queue confirmation: broker_domain=%s link=%s subject=%s from=%s",
+            sender_domain,
+            link,
+            subject,
+            from_addr,
+        )
+        await imap.store(msg_id, "+FLAGS", "\\Seen")
+        return True
+
+    from app.db import insert_confirmation  # late import avoids circular deps
+
+    await insert_confirmation(
+        db,
+        {
+            "submission_id": None,  # resolved in Bead 4.2
+            "broker_domain": sender_domain,
+            "confirmation_link": link,
+            "email_subject": subject,
+            "email_from": from_addr,
+        },
+    )
+    logger.info(
+        "Queued confirmation: broker_domain=%s link=%s",
+        sender_domain,
+        link,
+    )
+
+    await imap.store(msg_id, "+FLAGS", "\\Seen")
+    return True
+
+
+async def _process_unseen_batch(
+    imap: Any,
+    brokers: list[dict[str, Any]],
+    db: Any,
+    *,
+    dry_run: bool = False,
+) -> int:
+    """SEARCH UNSEEN, fetch and process each message. Returns count processed."""
+    search_resp = await imap.search("UNSEEN")
+    if search_resp.result != "OK":
+        logger.warning("IMAP SEARCH UNSEEN failed: %s", search_resp.lines)
+        return 0
+
+    raw_ids = search_resp.lines[0]
+    if not raw_ids:
+        return 0
+
+    msg_ids = [mid.decode() for mid in raw_ids.split()]
+    logger.info("Found %d unseen message(s)", len(msg_ids))
+
+    count = 0
+    for msg_id in msg_ids:
+        try:
+            fetch_resp = await imap.fetch(msg_id, "(RFC822)")
+            if fetch_resp.result != "OK":
+                logger.warning("FETCH %s failed: %s", msg_id, fetch_resp.lines)
+                continue
+
+            # Reassemble raw RFC822 bytes from IMAP response lines
+            # Lines: [prefix, raw_body, b")"]
+            raw_parts: list[bytes] = []
+            for line in fetch_resp.lines:
+                if isinstance(line, bytes) and line.startswith(b"*"):
+                    # Skip the prefix line (FETCH metadata)
+                    after_brace = line.find(b"}")
+                    if after_brace != -1:
+                        raw_parts.append(line[after_brace + 1 :])
+                    continue
+                if isinstance(line, bytes):
+                    raw_parts.append(line)
+
+            raw = b"".join(raw_parts)
+            # Strip trailing ")" from IMAP protocol framing
+            raw = raw.rstrip(b")").rstrip(b"\r\n")
+
+            message = message_from_bytes(raw)
+            processed = await _process_unseen_message(
+                imap, msg_id, message, brokers, db, dry_run=dry_run
+            )
+            if processed:
+                count += 1
+
+        except Exception:
+            logger.exception("Failed to process message %s", msg_id)
+            # Mark as SEEN even on failure to avoid reprocessing
+            try:
+                await imap.store(msg_id, "+FLAGS", "\\Seen")
+            except Exception:
+                logger.exception("Failed to mark message %s as SEEN", msg_id)
+
+    return count
+
+
+async def monitor_inbox(
+    config: Config,
+    db: Any,
+    *,
+    stop_event: asyncio.Event | None = None,
+    dry_run: bool = False,
+) -> None:
+    """Monitor the IMAP inbox for opt-out confirmation emails.
+
+    Connects to IMAP using credentials from ``config.email``, polls
+    for unseen messages at ``imap_poll_interval_seconds``, parses
+    MIME, matches sender domains against known brokers, extracts
+    confirmation links, and writes to ``confirmation_queue``.
+
+    Args:
+        config: Application config (used for email profile + options).
+        db: aiosqlite database connection.
+        stop_event: Optional event to signal graceful shutdown.
+        dry_run: If True, log matches but don't write to DB.
+
+    Behaviour:
+        - On IMAP disconnect: log warning, wait 30s, reconnect.
+        - On auth failure: log error, raise (fatal).
+        - Poll interval: ``config.email.imap_poll_interval_seconds``.
+    """
+    from app.db import get_all_brokers  # late import avoids circular deps
+
+    email_cfg = config.email
+
+    imap = None
+    while not (stop_event and stop_event.is_set()):
+        try:
+            # Connect
+            imap = await _connect_imap(
+                email_cfg.imap_host,
+                email_cfg.imap_port,
+                email_cfg.imap_user,
+                email_cfg.imap_password,
+            )
+
+            # Select INBOX
+            select_resp = await imap.select("INBOX")
+            if select_resp.result != "OK":
+                logger.error("IMAP SELECT INBOX failed: %s", select_resp.lines)
+                raise _IMAPFatalError(f"SELECT INBOX failed: {select_resp.result}")
+
+            # Load broker list once per connection
+            brokers = await get_all_brokers(db)
+
+            # Poll loop
+            while not (stop_event and stop_event.is_set()):
+                try:
+                    await _process_unseen_batch(imap, brokers, db, dry_run=dry_run)
+                except Exception:
+                    logger.exception("Error during poll cycle")
+                    # Continue polling — transient errors should not kill the loop
+
+                # Wait for next poll interval, checking stop_event
+                interval = email_cfg.imap_poll_interval_seconds
+                if stop_event:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                        # stop_event was set
+                        break
+                    except TimeoutError:
+                        pass  # timeout = poll interval elapsed, continue
+                else:
+                    await asyncio.sleep(interval)
+
+        except (ValueError, _IMAPFatalError) as exc:
+            logger.error("IMAP connection fatal (auth/config): %s", exc)
+            raise
+
+        except Exception:
+            logger.exception("IMAP connection lost — retrying in 30s")
+            if stop_event:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=30)
+                    break  # stop_event set during backoff
+                except TimeoutError:
+                    pass  # backoff elapsed, reconnect
+            else:
+                await asyncio.sleep(30)
+
+        finally:
+            if imap is not None:
+                try:
+                    await imap.logout()
+                except Exception:
+                    logger.exception("Error during IMAP logout")
+                imap = None
+
+    logger.info("monitor_inbox stopped")
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":  # pragma: no cover
+    import argparse
+
+    import aiosqlite
+
+    async def _cli() -> None:
+        parser = argparse.ArgumentParser(description="Monitor IMAP inbox for confirmation emails.")
+        parser.add_argument(
+            "--dry-run", action="store_true", help="Preview matches without writing to DB."
+        )
+        parser.add_argument(
+            "--interval",
+            type=int,
+            default=None,
+            help="Override IMAP poll interval (seconds).",
+        )
+        parser.add_argument(
+            "--once",
+            action="store_true",
+            help="Run one poll cycle and exit (do not loop).",
+        )
+        args = parser.parse_args()
+
+        from app.config import load_config
+        from app.db import init_db
+
+        config = load_config("/app/config.yaml")
+        if args.dry_run:
+            config.options.dry_run = True
+        if args.interval is not None:
+            config.email.imap_poll_interval_seconds = args.interval
+
+        async with aiosqlite.connect("/app/state.db") as db:
+            await init_db(db)
+
+            if args.once:
+                # Single poll — connect, process, exit
+                email_cfg = config.email
+                from app.db import get_all_brokers
+
+                imap = await _connect_imap(
+                    email_cfg.imap_host,
+                    email_cfg.imap_port,
+                    email_cfg.imap_user,
+                    email_cfg.imap_password,
+                )
+                try:
+                    await imap.select("INBOX")
+                    brokers = await get_all_brokers(db)
+                    count = await _process_unseen_batch(
+                        imap, brokers, db, dry_run=config.options.dry_run
+                    )
+                    print(f"Processed {count} unseen message(s)")
+                finally:
+                    await imap.logout()
+            else:
+                await monitor_inbox(config, db, dry_run=config.options.dry_run)
+
+    asyncio.run(_cli())
