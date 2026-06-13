@@ -16,6 +16,7 @@ from app.db import get_latest_submission, init_db, insert_broker
 from app.engine.browser_engine import (
     _build_screenshot_path,
     _resolve_template,
+    _validate_navigation_url,
     run_broker_form,
     run_form_batch,
 )
@@ -35,31 +36,33 @@ PROFILE = ProfileConfig(
 CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    options=OptionsConfig(dry_run=False),
+    options=OptionsConfig(dry_run=False, validate_urls=False),
 )
 
 DRY_RUN_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    options=OptionsConfig(dry_run=True),
+    options=OptionsConfig(dry_run=True, validate_urls=False),
 )
 
 CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
     captcha=CaptchaConfig(api_key="test-api-key"),
+    options=OptionsConfig(validate_urls=False),
 )
 
 SCREENSHOT_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    options=OptionsConfig(dry_run=False, screenshot_on_error=True),
+    options=OptionsConfig(dry_run=False, screenshot_on_error=True, validate_urls=False),
 )
 
 NO_CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
     captcha=CaptchaConfig(api_key=""),
+    options=OptionsConfig(validate_urls=False),
 )
 
 
@@ -834,6 +837,37 @@ class TestTemplateResolution:
 # ---------------------------------------------------------------------------
 # Screenshot path tests
 # ---------------------------------------------------------------------------
+
+
+class TestURLValidation:
+    _VALIDATE_CONFIG = Config(
+        profile=PROFILE,
+        email=EmailConfig(smtp_host="localhost", smtp_port=587),
+        options=OptionsConfig(validate_urls=True),
+    )
+
+    async def test_http_url_blocked(self) -> None:
+        with pytest.raises(ValueError, match="must use https://"):
+            await _validate_navigation_url("http://example.com/optout", self._VALIDATE_CONFIG)
+
+    async def test_localhost_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://localhost/optout", self._VALIDATE_CONFIG)
+
+    async def test_loopback_ip_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://127.0.0.1/optout", self._VALIDATE_CONFIG)
+
+    async def test_rfc1918_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://192.168.1.1/optout", self._VALIDATE_CONFIG)
+
+    async def test_link_local_blocked(self) -> None:
+        with pytest.raises(ValueError, match="SSRF blocked"):
+            await _validate_navigation_url("https://169.254.169.254/optout", self._VALIDATE_CONFIG)
+
+    async def test_https_public_url_allowed(self) -> None:
+        await _validate_navigation_url("https://example.com/optout", self._VALIDATE_CONFIG)
 
 
 class TestScreenshotPath:

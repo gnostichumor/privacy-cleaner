@@ -9,11 +9,14 @@ verification handling are all built in.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
+import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from app.config import Config, ProfileConfig
 from app.db import insert_submission
@@ -200,6 +203,79 @@ def _failed_result(
 
 
 # ---------------------------------------------------------------------------
+# URL validation (SSRF protection)
+# ---------------------------------------------------------------------------
+
+_PRIVATE_NETWORKS = [
+    ipaddress.ip_network("127.0.0.0/8"),  # loopback
+    ipaddress.ip_network("10.0.0.0/8"),  # RFC 1918
+    ipaddress.ip_network("172.16.0.0/12"),  # RFC 1918
+    ipaddress.ip_network("192.168.0.0/16"),  # RFC 1918
+    ipaddress.ip_network("169.254.0.0/16"),  # link-local
+    ipaddress.ip_network("::1/128"),  # IPv6 loopback
+    ipaddress.ip_network("fc00::/7"),  # IPv6 unique local
+    ipaddress.ip_network("fe80::/10"),  # IPv6 link-local
+    ipaddress.ip_network("0.0.0.0/8"),  # current network
+]
+
+
+async def _validate_navigation_url(url: str, config: Config) -> None:
+    """Validate a navigation URL: https-only, no private/reserved IP destinations.
+
+    Raises ValueError for disallowed URLs. Skips DNS resolution when
+    config.options.validate_urls is False (test environments).
+    """
+    if not url.startswith("https://"):
+        raise ValueError(f"URL must use https://, got: {url[:20]}...")
+
+    hostname = urlparse(url).hostname
+    if not hostname:
+        raise ValueError(f"Could not parse hostname from URL: {url[:50]}...")
+
+    if not config.options.validate_urls:
+        return
+
+    # Resolve hostname to IPs (run blocking DNS in thread)
+    try:
+        addrs = await asyncio.to_thread(
+            socket.getaddrinfo, hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve hostname: {hostname}") from exc
+
+    for addr in addrs:
+        ip_str = addr[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue  # Non-IP address from getaddrinfo, skip
+        for net in _PRIVATE_NETWORKS:
+            if ip in net:
+                raise ValueError(
+                    f"URL resolves to private/reserved IP {ip_str} ({hostname}), SSRF blocked"
+                )
+
+
+async def _block_private_requests(page: Any) -> None:
+    """Install Playwright route handler to block requests to private IPs."""
+
+    async def _route_handler(route: Any) -> None:
+        host = urlparse(route.request.url).hostname or ""
+        try:
+            ip = ipaddress.ip_address(host)
+            for net in _PRIVATE_NETWORKS:
+                if ip in net:
+                    await route.abort()
+                    logger.warning("Blocked request to private IP: %s", host)
+                    return
+        except ValueError:
+            pass
+        await route.fallback()
+
+    await page.route("**/*", _route_handler)
+
+
+# ---------------------------------------------------------------------------
 # Single-broker form executor
 # ---------------------------------------------------------------------------
 
@@ -342,17 +418,25 @@ async def _execute_actions_on_page(
     broker_name: str,
     screenshot_dir: str,
 ) -> dict[str, Any]:
+    # Block private/reserved IP destinations at the network level
+    await _block_private_requests(page)
+
     # Initial navigation — first *navigate* action, or fallback URLs
     nav_actions = [a for a in actions if a["type"] == "navigate"]
     if nav_actions:
         url = _resolve_template(nav_actions[0].get("value", ""), profile, extracted)
+        await _validate_navigation_url(url, config)
         await page.goto(url)
         nav_idx = actions.index(nav_actions[0])
         actions = actions[nav_idx + 1 :]
     elif broker.get("suppression_url"):
-        await page.goto(str(broker["suppression_url"]))
+        url = str(broker["suppression_url"])
+        await _validate_navigation_url(url, config)
+        await page.goto(url)
     elif broker.get("opt_out_url"):
-        await page.goto(str(broker["opt_out_url"]))
+        url = str(broker["opt_out_url"])
+        await _validate_navigation_url(url, config)
+        await page.goto(url)
     else:
         raise ValueError(f"No URL configured for {broker_name}")
 
@@ -395,6 +479,7 @@ async def _execute_actions_on_page(
         try:
             if action_type == "navigate":
                 url = _resolve_template(value, profile, extracted)
+                await _validate_navigation_url(url, config)
                 await page.goto(url)
             elif action_type == "fill":
                 resolved = _resolve_template(value, profile, extracted)
