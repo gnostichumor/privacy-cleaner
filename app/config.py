@@ -44,6 +44,7 @@ class EmailConfig(BaseModel):
     imap_port: int = 993
     imap_user: str = ""
     imap_password: str = ""
+    imap_poll_interval_seconds: int = 900
     default_template: str = "TEMPLATE_GENERIC"
 
     @field_validator("default_template")
