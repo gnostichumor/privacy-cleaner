@@ -8,7 +8,7 @@
 ## Verify you can run
 - [ ] `make lint` — ruff check + ruff format --check (passes clean)
 - [ ] `make type-check` — mypy app/ (passes clean; 13 source files)
-- [ ] `make test` — pytest with coverage (153 tests, 82% coverage)
+- [ ] `make test` — pytest with coverage (182 tests, 83% coverage)
 - [ ] `make check` — runs lint → type-check → test (full pre-commit gate)
 - [ ] `make fmt` — auto-formats code (ruff format + ruff check --fix)
 
