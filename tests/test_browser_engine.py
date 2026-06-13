@@ -313,7 +313,7 @@ class TestRunBrokerFormViaPage:
     @requires_playwright
     async def test_extract_and_resolve_profile_url(self, db: aiosqlite.Connection) -> None:
         actions = [
-            {"type": "extract", "selector": ".result-item a"},
+            {"type": "extract", "selector": ".result-item a", "attribute": "href"},
             {"type": "fill", "selector": "input[name='profileUrl']", "value": "{{profile_url}}"},
         ]
         broker = _form_broker(
@@ -342,6 +342,9 @@ class TestRunBrokerFormViaPage:
                     screenshot_dir=tempfile.mkdtemp(),
                 )
                 assert result["status"] == "submitted"
+                # Verify the href was extracted and filled, not the inner text
+                filled = await page.input_value("input[name='profileUrl']")
+                assert filled == "https://example.com/profile/123"
             finally:
                 await browser.close()
 
@@ -511,6 +514,44 @@ class TestRunBrokerFormViaPage:
 # ---------------------------------------------------------------------------
 # Full browser path tests (page=None)
 # ---------------------------------------------------------------------------
+
+
+class TestUnknownActionType:
+    @requires_playwright
+    async def test_unknown_action_type_records_failed(self, db: aiosqlite.Connection) -> None:
+        actions = [{"type": "nvaigate", "selector": "input", "value": "x"}]
+        broker = _form_broker(
+            "TypoTest", opt_out_url="https://test.example/optout", actions=actions
+        )
+        broker["id"] = await insert_broker(db, broker)
+
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://test.example/optout",
+                    lambda route: route.fulfill(
+                        status=200, content_type="text/html", body=_OPT_OUT_FORM_HTML
+                    ),
+                )
+                result = await run_broker_form(
+                    broker,
+                    PROFILE,
+                    CONFIG,
+                    db=db,
+                    page=page,
+                    screenshot_dir=tempfile.mkdtemp(),
+                )
+                assert result["status"] == "failed"
+                assert "Unknown action type" in result["error"]
+                latest = await get_latest_submission(db, broker["id"])
+                assert latest is not None
+                assert latest["status"] == "failed"
+            finally:
+                await browser.close()
 
 
 class TestRunBrokerFormFullBrowser:

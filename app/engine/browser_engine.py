@@ -361,9 +361,14 @@ async def _execute_actions_on_page(
                 await page.screenshot(path=path)
                 logger.info("Screenshot saved: %s", path)
             elif action_type == "extract":
-                text = await page.inner_text(selector)
+                if action.get("attribute") == "href":
+                    text = await page.get_attribute(selector, "href") or ""
+                else:
+                    text = await page.inner_text(selector)
                 extracted["profile_url"] = text
                 logger.info("Extracted profile_url: %s", text[:100])
+            else:
+                raise ValueError(f"Unknown action type: {action_type}")
         except Exception as step_exc:
             error_msg = f"Step {i} ({action_type}) failed: {step_exc}"
             logger.error("%s: %s", broker_name, error_msg)
