@@ -1,10 +1,29 @@
 """Fake IMAP fixture for inbox monitor tests."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Any
 
 import pytest
+
+
+class FakeIMAPResponse:
+    """Response object mimicking aioimaplib ``Response``.
+
+    Supports both tuple unpacking (backward compatibility) and
+    attribute access (``.result`` / ``.lines``) for aioimaplib API parity.
+    """
+
+    def __init__(self, result: str, lines: list[bytes]) -> None:
+        self.result: str = result
+        self.lines: list[bytes] = lines
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter((self.result, self.lines))
+
+    def __repr__(self) -> str:
+        return f"FakeIMAPResponse(result={self.result!r}, lines={self.lines!r})"
 
 
 @dataclass
@@ -16,6 +35,10 @@ class FakeIMAP:
     - ``from`` + ``subject`` + ``body``: auto-build minimal plain-text RFC822
 
     If ``raw`` is present it takes precedence over structured fields.
+
+    All methods return ``FakeIMAPResponse`` (supports both tuple unpacking
+    and ``.result`` / ``.lines`` attribute access for aioimaplib API parity).
+    ``search`` and ``fetch`` accept both ``str`` and ``bytes`` arguments.
     """
 
     messages: list[dict[str, str]] = field(default_factory=list)
@@ -26,51 +49,54 @@ class FakeIMAP:
     async def wait_hello_from_server(self) -> None:
         pass
 
-    async def login(self, user: str, password: str) -> tuple[str, list[bytes]]:
-        return "OK", [b"LOGIN completed"]
+    async def login(self, user: str, password: str) -> FakeIMAPResponse:
+        return FakeIMAPResponse("OK", [b"LOGIN completed"])
 
-    async def select(self, folder: str = "INBOX") -> tuple[str, list[bytes]]:
+    async def select(self, folder: str = "INBOX") -> FakeIMAPResponse:
         self.selected_folder = folder
-        return "OK", [str(len(self.messages)).encode()]
+        return FakeIMAPResponse("OK", [str(len(self.messages)).encode()])
 
-    async def logout(self) -> None:
-        pass
+    async def logout(self) -> FakeIMAPResponse:
+        return FakeIMAPResponse("OK", [b"LOGOUT completed"])
 
     # -- Mailbox operations ---------------------------------------------------
 
-    async def search(self, *args: object) -> tuple[str, list[bytes]]:
+    async def search(self, *args: str | bytes, charset: str | None = None) -> FakeIMAPResponse:
         """Return all message sequence numbers as a space-delimited string.
 
         Query criteria (``UNSEEN``, etc.) are ignored — tests control
         which messages are present in ``.messages``.
         """
         ids = b" ".join(str(i + 1).encode() for i in range(len(self.messages)))
-        return "OK", [ids]
+        return FakeIMAPResponse("OK", [ids])
 
-    async def fetch(self, message_set: bytes, message_parts: bytes) -> tuple[str, list[bytes]]:
+    async def fetch(self, message_set: str | bytes, message_parts: str | bytes) -> FakeIMAPResponse:
         """Simulate IMAP FETCH command.
 
         Args:
-            message_set: Sequence numbers, e.g. ``b"1"`` or ``b"1:3"``.
-            message_parts: IMAP data item, e.g. ``b"(RFC822)"`` or
-                ``b"(BODY[HEADER])"``.
+            message_set: Sequence numbers, e.g. ``"1"`` or ``"1:3"``.
+            message_parts: IMAP data item, e.g. ``"(RFC822)"`` or
+                ``"(BODY[HEADER])"``.
 
         Returns:
-            ``(result, lines)`` tuple mimicking aioimaplib ``Response``.
-            Lines follow IMAP protocol format:
+            ``FakeIMAPResponse`` with lines in IMAP protocol format:
             ``b"* N FETCH (RFC822 {length}"`` + raw message bytes + ``b")"``.
         """
-        seq = _parse_seq_number(message_set)
+        msg_set: bytes = message_set.encode() if isinstance(message_set, str) else message_set
+        msg_parts: bytes = (
+            message_parts.encode() if isinstance(message_parts, str) else message_parts
+        )
+        seq = _parse_seq_number(msg_set)
         if seq < 1 or seq > len(self.messages):
-            return "NO", [b"No such message"]
+            return FakeIMAPResponse("NO", [b"No such message"])
 
-        raw = _get_raw_rfc822(self.messages[seq - 1], message_parts)
-        prefix = b"* %d FETCH (%s {%d}" % (seq, message_parts, len(raw))
-        return "OK", [prefix, raw, b")"]
+        raw = _get_raw_rfc822(self.messages[seq - 1], msg_parts)
+        prefix = b"* %d FETCH (%s {%d}" % (seq, msg_parts, len(raw))
+        return FakeIMAPResponse("OK", [prefix, raw, b")"])
 
-    async def store(self, message_set: bytes, command: str, *flags: Any) -> tuple[str, list[bytes]]:
+    async def store(self, message_set: str | bytes, command: str, *flags: Any) -> FakeIMAPResponse:
         """Simulate IMAP STORE (used for marking SEEN). No-op."""
-        return "OK", [b"STORE completed"]
+        return FakeIMAPResponse("OK", [b"STORE completed"])
 
 
 # ---------------------------------------------------------------------------
