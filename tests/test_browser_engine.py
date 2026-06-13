@@ -676,7 +676,7 @@ class TestRunFormBatch:
     async def test_peopleconnect_dedup_leader_runs_others_skipped(
         self, db: aiosqlite.Connection
     ) -> None:
-        await self._seed_form_db(db)
+        brokers = await self._seed_form_db(db)
         from app.config import ScheduleConfig
 
         config = Config(
@@ -692,6 +692,12 @@ class TestRunFormBatch:
         assert statuses.get("TruthFinder") == "skipped"
         assert statuses["Spokeo"] == "dry_run"
         assert statuses["PeekYou"] == "dry_run"
+
+        # Verify skipped submissions persisted in DB
+        intelius = next(b for b in brokers if b["name"] == "Intelius")
+        latest = await get_latest_submission(db, intelius["id"])
+        assert latest is not None
+        assert latest["status"] == "skipped"
 
     async def test_batch_handles_individual_failure(self, db: aiosqlite.Connection) -> None:
         await self._seed_form_db(db)

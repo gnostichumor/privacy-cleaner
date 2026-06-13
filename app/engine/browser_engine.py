@@ -458,9 +458,19 @@ async def run_form_batch(
 
     # Record skipped PC non-leaders
     for b in pc_non_leaders:
+        b_id: int | None = b.get("id")
+        if b_id is not None:
+            await insert_submission(
+                db,
+                {
+                    "broker_id": b_id,
+                    "status": "skipped",
+                    "error_message": "Covered by PeopleConnect group leader submission",
+                },
+            )
         results.append(
             {
-                "broker_id": b.get("id"),
+                "broker_id": b_id,
                 "broker_name": b["name"],
                 "status": "skipped",
                 "error": "Covered by PeopleConnect group leader submission",
