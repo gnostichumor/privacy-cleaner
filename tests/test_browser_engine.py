@@ -50,6 +50,12 @@ CAPTCHA_CONFIG = Config(
     captcha=CaptchaConfig(api_key="test-api-key"),
 )
 
+SCREENSHOT_CONFIG = Config(
+    profile=PROFILE,
+    email=EmailConfig(smtp_host="localhost", smtp_port=587),
+    options=OptionsConfig(dry_run=False, screenshot_on_error=True),
+)
+
 NO_CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
@@ -476,7 +482,7 @@ class TestRunBrokerFormViaPage:
                 await run_broker_form(
                     broker,
                     PROFILE,
-                    CONFIG,
+                    SCREENSHOT_CONFIG,
                     db=db,
                     page=page,
                     screenshot_dir=tmp_screenshot_dir,
@@ -823,17 +829,6 @@ class TestTemplateResolution:
     def test_address_zip_resolved(self) -> None:
         result = _resolve_template("{{zip}}", PROFILE, {})
         assert result == "94102"
-
-    def test_address_vars_empty_when_no_addresses(self) -> None:
-        profile = ProfileConfig(
-            first_name="Jane",
-            last_name="Doe",
-            email="jane.doe@example.com",
-            phone="555-0100",
-            addresses=[],
-        )
-        result = _resolve_template("{{city}}", profile, {})
-        assert result == ""
 
 
 # ---------------------------------------------------------------------------

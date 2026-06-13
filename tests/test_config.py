@@ -63,7 +63,7 @@ def test_config_loads_and_returns_correct_types() -> None:
     assert config.schedule.re_lists_after_days == 30
     assert config.captcha.provider == "capsolver"
     assert config.captcha.api_key == ""
-    assert config.options.screenshot_on_error is True
+    assert config.options.screenshot_on_error is False
     assert config.options.dry_run is False
     assert config.options.log_level == "INFO"
 

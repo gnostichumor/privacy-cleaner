@@ -126,6 +126,57 @@ def _serialize_actions(actions: object) -> str | None:
     return json.dumps(actions)
 
 
+_ALLOWED_ACTION_TYPES = frozenset(
+    {"navigate", "fill", "click", "wait", "select_option", "screenshot", "extract"}
+)
+
+_ACTION_REQUIRED_FIELDS: dict[str, frozenset[str]] = {
+    "navigate": frozenset({"value"}),
+    "fill": frozenset({"selector", "value"}),
+    "click": frozenset({"selector"}),
+    "wait": frozenset(),  # either selector or value, checked below
+    "select_option": frozenset({"selector", "value"}),
+    "screenshot": frozenset(),
+    "extract": frozenset({"selector"}),
+}
+
+
+def _validate_actions(actions: list[dict[str, Any]]) -> None:
+    """Validate that every action adheres to the schema. Raises ValueError."""
+    for i, action in enumerate(actions):
+        if not isinstance(action, dict):
+            raise ValueError(f"Action {i}: expected dict, got {type(action).__name__}")
+        action_type = action.get("type")
+        if not isinstance(action_type, str):
+            raise ValueError(f"Action {i}: missing or invalid 'type' field")
+        if action_type not in _ALLOWED_ACTION_TYPES:
+            raise ValueError(
+                f"Action {i}: unknown type '{action_type}' "
+                f"(allowed: {', '.join(sorted(_ALLOWED_ACTION_TYPES))})"
+            )
+
+        required = _ACTION_REQUIRED_FIELDS.get(action_type, frozenset())
+        missing = required - frozenset(action.keys())
+        if missing:
+            raise ValueError(
+                f"Action {i} ({action_type}): missing required fields: {', '.join(sorted(missing))}"
+            )
+
+        selector = action.get("selector")
+        if isinstance(selector, str) and len(selector) > 500:
+            raise ValueError(f"Action {i} ({action_type}): selector exceeds 500 character limit")
+
+        value = action.get("value")
+        if isinstance(value, str):
+            if len(value) > 2048:
+                raise ValueError(f"Action {i} ({action_type}): value exceeds 2048 character limit")
+            if action_type == "navigate" and not value.startswith("https://"):
+                raise ValueError(f"Action {i} (navigate): URL must start with https://")
+
+        if action_type == "wait" and not selector and not action.get("value"):
+            raise ValueError(f"Action {i} (wait): must have 'selector' or 'value' field")
+
+
 def _deserialize_actions(actions: object) -> list[dict[str, Any]]:
     """Deserialize broker actions from the TEXT column back to a list.
 
@@ -134,10 +185,13 @@ def _deserialize_actions(actions: object) -> list[dict[str, Any]]:
     if actions in (None, ""):
         return []
     if isinstance(actions, list):
-        return actions
-    if isinstance(actions, str):
-        return json.loads(actions)  # type: ignore[no-any-return]
-    raise TypeError(f"Unsupported actions value: {type(actions).__name__}")
+        result = actions
+    elif isinstance(actions, str):
+        result = json.loads(actions)
+    else:
+        raise TypeError(f"Unsupported actions value: {type(actions).__name__}")
+    _validate_actions(result)
+    return result
 
 
 def _broker_from_row(row: aiosqlite.Row) -> dict[str, Any]:

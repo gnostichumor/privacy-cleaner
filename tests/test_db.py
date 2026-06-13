@@ -9,6 +9,7 @@ import pytest
 
 from app.db import (
     INDEXES_DDL,
+    _validate_actions,
     get_all_brokers,
     get_broker,
     get_brokers_by_method,
@@ -490,3 +491,56 @@ async def test_get_all_brokers_returns_list_actions(db: aiosqlite.Connection) ->
     assert any(b["name"] == "A1" for b in brokers)
     for b in brokers:
         assert isinstance(b.get("actions"), list)
+
+
+# ---------------------------------------------------------------------------
+# Action schema validation
+# ---------------------------------------------------------------------------
+
+
+def test_validate_empty_actions_passes() -> None:
+    _validate_actions([])
+
+
+def test_validate_known_types_pass() -> None:
+    _validate_actions(
+        [
+            {"type": "navigate", "value": "https://example.com"},
+            {"type": "fill", "selector": "input", "value": "test"},
+            {"type": "click", "selector": "button"},
+            {"type": "wait", "value": "1000"},
+            {"type": "select_option", "selector": "select", "value": "opt"},
+            {"type": "screenshot"},
+            {"type": "extract", "selector": ".result a"},
+        ]
+    )
+
+
+def test_validate_unknown_type_raises() -> None:
+    with pytest.raises(ValueError, match="unknown type"):
+        _validate_actions([{"type": "invalid_type"}])
+
+
+def test_validate_missing_fields_raises() -> None:
+    with pytest.raises(ValueError, match="missing required fields"):
+        _validate_actions([{"type": "fill", "selector": "input"}])
+
+
+def test_validate_non_https_navigate_raises() -> None:
+    with pytest.raises(ValueError, match="must start with https://"):
+        _validate_actions([{"type": "navigate", "value": "http://example.com"}])
+
+
+def test_validate_selector_too_long_raises() -> None:
+    with pytest.raises(ValueError, match="selector exceeds 500"):
+        _validate_actions([{"type": "fill", "selector": "x" * 501, "value": "v"}])
+
+
+def test_validate_wait_without_selector_or_value_raises() -> None:
+    with pytest.raises(ValueError, match="must have 'selector' or 'value'"):
+        _validate_actions([{"type": "wait"}])
+
+
+def test_validate_value_too_long_raises() -> None:
+    with pytest.raises(ValueError, match="value exceeds 2048"):
+        _validate_actions([{"type": "fill", "selector": "x", "value": "v" * 2049}])
