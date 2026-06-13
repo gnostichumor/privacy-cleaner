@@ -44,10 +44,23 @@ async def test_browser_engine_importable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_inbox_monitor_stub() -> None:
-    from app.engine.inbox_monitor import monitor_inbox
+async def test_inbox_monitor_importable() -> None:
+    import inspect
 
-    await monitor_inbox()
+    from app.engine.inbox_monitor import (
+        _extract_plain_body,
+        _extract_sender_domain,
+        _find_confirmation_link,
+        monitor_inbox,
+    )
+
+    sig = inspect.signature(monitor_inbox)
+    assert "config" in sig.parameters
+    assert "db" in sig.parameters
+    assert "stop_event" in sig.parameters
+    assert callable(_extract_plain_body)
+    assert callable(_extract_sender_domain)
+    assert callable(_find_confirmation_link)
 
 
 @pytest.mark.asyncio
