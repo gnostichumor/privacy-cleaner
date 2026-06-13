@@ -313,3 +313,456 @@ def test_build_rfc822_structured_fields() -> None:
     assert b"From: test@example.com" in raw
     assert b"Subject: Hello" in raw
     assert b"World" in raw
+
+
+# ---------------------------------------------------------------------------
+# MIME helpers (4.1c)
+# ---------------------------------------------------------------------------
+
+
+def test_extract_sender_domain_simple() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_sender_domain
+
+    msg = EmailMessage()
+    msg["From"] = "privacy@spokeo.com"
+    parsed = message_from_bytes(msg.as_bytes())
+    assert _extract_sender_domain(parsed) == "spokeo.com"
+
+
+def test_extract_sender_domain_display_name() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_sender_domain
+
+    msg = EmailMessage()
+    msg["From"] = '"Spokeo Privacy" <privacy@spokeo.com>'
+    parsed = message_from_bytes(msg.as_bytes())
+    assert _extract_sender_domain(parsed) == "spokeo.com"
+
+
+def test_extract_sender_domain_no_from_header() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_sender_domain
+
+    msg = EmailMessage()
+    parsed = message_from_bytes(msg.as_bytes())
+    assert _extract_sender_domain(parsed) is None
+
+
+def test_extract_sender_domain_empty_from() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_sender_domain
+
+    msg = EmailMessage()
+    msg["From"] = ""
+    parsed = message_from_bytes(msg.as_bytes())
+    assert _extract_sender_domain(parsed) is None
+
+
+def test_extract_plain_body_simple_text() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body
+
+    msg = EmailMessage()
+    msg.set_content("Hello World", subtype="plain")
+    parsed = message_from_bytes(msg.as_bytes())
+    assert "Hello World" in _extract_plain_body(parsed)
+
+
+def test_extract_plain_body_base64() -> None:
+    import base64
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body
+
+    msg = EmailMessage()
+    msg["MIME-Version"] = "1.0"
+    msg["Content-Type"] = 'text/plain; charset="utf-8"'
+    msg["Content-Transfer-Encoding"] = "base64"
+    msg.set_payload(base64.b64encode(b"Base64 encoded body").decode())
+    parsed = message_from_bytes(msg.as_bytes())
+    assert "Base64 encoded body" in _extract_plain_body(parsed)
+
+
+def test_extract_plain_body_multipart_alternative() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body
+
+    msg = EmailMessage()
+    msg["Content-Type"] = 'multipart/alternative; boundary="testboundary"'
+    plain = EmailMessage()
+    plain.set_content("Plain text part", subtype="plain")
+    html = EmailMessage()
+    html.set_content("<p>HTML part</p>", subtype="html")
+    msg.attach(plain)
+    msg.attach(html)
+    parsed = message_from_bytes(msg.as_bytes())
+    assert "Plain text part" in _extract_plain_body(parsed)
+    assert "HTML part" not in _extract_plain_body(parsed)
+
+
+def test_extract_plain_body_quoted_printable() -> None:
+    import quopri
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body
+
+    msg = EmailMessage()
+    msg["MIME-Version"] = "1.0"
+    msg["Content-Type"] = 'text/plain; charset="utf-8"'
+    msg["Content-Transfer-Encoding"] = "quoted-printable"
+    msg.set_payload(quopri.encodestring(b"Quoted printable body").decode())
+    parsed = message_from_bytes(msg.as_bytes())
+    assert "Quoted printable body" in _extract_plain_body(parsed)
+
+
+def test_extract_plain_body_empty() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body
+
+    msg = EmailMessage()
+    parsed = message_from_bytes(msg.as_bytes())
+    assert _extract_plain_body(parsed) == ""
+
+
+def test_find_confirmation_link_found() -> None:
+    from app.engine.inbox_monitor import _find_confirmation_link
+
+    body = "Please click https://spokeo.com/confirm/abc123 to confirm."
+    assert _find_confirmation_link(body) == "https://spokeo.com/confirm/abc123"
+
+
+def test_find_confirmation_link_not_found() -> None:
+    from app.engine.inbox_monitor import _find_confirmation_link
+
+    assert _find_confirmation_link("No link here") is None
+    assert _find_confirmation_link("") is None
+
+
+def test_find_confirmation_link_first_of_many() -> None:
+    from app.engine.inbox_monitor import _find_confirmation_link
+
+    body = "First https://a.com/1 second https://b.com/2"
+    assert _find_confirmation_link(body) == "https://a.com/1"
+
+
+# ---------------------------------------------------------------------------
+# FakeIMAPResponse attributes (tuple unpacking + dot access)
+# ---------------------------------------------------------------------------
+
+
+def test_fake_imap_response_tuple_unpacking() -> None:
+    from tests.fixtures.imap import FakeIMAPResponse
+
+    resp = FakeIMAPResponse("OK", [b"data"])
+    result, lines = resp
+    assert result == "OK"
+    assert lines == [b"data"]
+
+
+def test_fake_imap_response_attribute_access() -> None:
+    from tests.fixtures.imap import FakeIMAPResponse
+
+    resp = FakeIMAPResponse("NO", [b"error"])
+    assert resp.result == "NO"
+    assert resp.lines == [b"error"]
+
+
+# ---------------------------------------------------------------------------
+# monitor_inbox() — integration with FakeIMAP
+# ---------------------------------------------------------------------------
+
+
+async def test_monitor_inbox_stop_event_causes_clean_exit() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+    from app.engine.inbox_monitor import monitor_inbox
+
+    fake = FakeIMAP(messages=[])
+    profile = ProfileConfig(
+        first_name="T",
+        last_name="T",
+        email="t@t.com",
+        addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+    )
+    config = Config(
+        profile=profile,
+        email=EmailConfig(
+            smtp_host="localhost",
+            imap_host="imap.example.com",
+            imap_user="user",
+            imap_password="pass",  # pragma: allowlist secret
+            imap_poll_interval_seconds=1,
+        ),
+        options=OptionsConfig(),
+    )
+
+    with (
+        patch("app.engine.inbox_monitor._connect_imap", return_value=fake),
+        patch("app.db.get_all_brokers", return_value=[]),
+    ):
+        stop_event = asyncio.Event()
+        task = asyncio.create_task(monitor_inbox(config, None, stop_event=stop_event))
+        await asyncio.sleep(0.15)
+        stop_event.set()
+        await task
+
+
+async def test_monitor_inbox_processes_unseen_message() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "Confirm your opt-out",
+            "body": "Click https://spokeo.com/confirm/abc123 to confirm.",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 1
+
+
+async def test_monitor_inbox_skips_unknown_domain() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "unknown@gmail.com",
+            "subject": "Random email",
+            "body": "Nothing important here.",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0  # skipped — no broker match
+
+
+async def test_monitor_inbox_skips_message_without_link() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "No link here",
+            "body": "Just some text without any URL.",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0  # skipped — no link in body
+
+
+async def test_monitor_inbox_empty_inbox() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    fake = FakeIMAP(messages=[])
+    brokers: list[dict[str, str]] = []
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0
+
+
+async def test_monitor_inbox_search_fails() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+    from tests.fixtures.imap import FakeIMAPResponse
+
+    fake = FakeIMAP(messages=[])
+
+    async def failing_search(*args: object, **kwargs: object) -> FakeIMAPResponse:
+        return FakeIMAPResponse("NO", [b"SEARCH failed"])
+
+    fake.search = failing_search  # type: ignore[method-assign]
+    brokers: list[dict[str, str]] = []
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0
+
+
+async def test_monitor_inbox_fetch_fails_for_one_message() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+    from tests.fixtures.imap import FakeIMAPResponse
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "Confirm",
+            "body": "Click https://spokeo.com/confirm",
+        },
+        {
+            "from": "privacy@acxiom.com",
+            "subject": "Confirm 2",
+            "body": "Click https://acxiom.com/confirm",
+        },
+    ]
+    fake = FakeIMAP(messages=messages)
+    original_fetch = fake.fetch
+
+    async def flaky_fetch(msg_set: str | bytes, msg_parts: str | bytes) -> FakeIMAPResponse:
+        if b"2" in (msg_set.encode() if isinstance(msg_set, str) else msg_set):
+            return FakeIMAPResponse("NO", [b"FETCH failed"])
+        return await original_fetch(msg_set, msg_parts)
+
+    fake.fetch = flaky_fetch  # type: ignore[assignment]
+    brokers = [
+        {"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""},
+        {"name": "Acxiom", "email": "privacy@acxiom.com", "opt_out_url": ""},
+    ]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 1  # only first message succeeded
+
+
+async def test_monitor_inbox_writes_to_confirmation_queue() -> None:
+    import aiosqlite
+
+    from app.db import get_pending_confirmations, init_db, insert_brokers
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "Confirm your opt-out",
+            "body": "Click https://spokeo.com/confirm/abc123 to confirm.",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers = [
+        {
+            "name": "Spokeo",
+            "method": "email",
+            "email": "privacy@spokeo.com",
+            "opt_out_url": "https://www.spokeo.com/optout",
+        }
+    ]
+
+    async with aiosqlite.connect(":memory:") as db:
+        await init_db(db)
+        await insert_brokers(db, brokers)
+        count = await _process_unseen_batch(fake, brokers, db=db)
+        assert count == 1
+
+        pending = await get_pending_confirmations(db)
+        assert len(pending) == 1
+        assert pending[0]["broker_domain"] == "spokeo.com"
+        assert pending[0]["confirmation_link"] == "https://spokeo.com/confirm/abc123"
+        assert pending[0]["email_subject"] == "Confirm your opt-out"
+        assert pending[0]["email_from"] == "privacy@spokeo.com"
+
+
+async def test_monitor_inbox_multipart_alternative_parsed() -> None:
+    from email import message_from_bytes
+    from email.message import EmailMessage
+
+    from app.engine.inbox_monitor import _extract_plain_body, _find_confirmation_link
+
+    msg = EmailMessage()
+    msg["From"] = "noreply@peopleconnect.us"
+    msg["To"] = "user@example.com"
+    msg["Subject"] = "Suppression Confirmed"
+    msg["Content-Type"] = 'multipart/alternative; boundary="test"'
+    plain = EmailMessage()
+    plain.set_content("Click https://peopleconnect.us/confirm/xyz to confirm.", subtype="plain")
+    html = EmailMessage()
+    html.set_content("<html><body>HTML version</body></html>", subtype="html")
+    msg.attach(plain)
+    msg.attach(html)
+
+    raw = msg.as_bytes()
+    parsed = message_from_bytes(raw)
+    body = _extract_plain_body(parsed)
+    link = _find_confirmation_link(body)
+
+    assert "https://peopleconnect.us/confirm/xyz" in body
+    assert "HTML version" not in body
+    assert link == "https://peopleconnect.us/confirm/xyz"
+
+
+async def test_connect_imap_raises_on_empty_host() -> None:
+    import pytest
+
+    from app.engine.inbox_monitor import _connect_imap
+
+    with pytest.raises(ValueError, match="IMAP host is required"):
+        await _connect_imap("", 993, "user", "pass")
+
+
+async def test_connect_imap_raises_on_empty_user() -> None:
+    import pytest
+
+    from app.engine.inbox_monitor import _connect_imap
+
+    with pytest.raises(ValueError, match="IMAP user is required"):
+        await _connect_imap("imap.example.com", 993, "", "pass")
+
+
+async def test_monitor_inbox_skips_message_with_no_from() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "",
+            "subject": "No sender",
+            "body": "This message has no From header.",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers: list[dict[str, str]] = []
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0
+
+
+async def test_monitor_inbox_skips_message_with_empty_body() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "Empty body",
+            "body": "",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+    brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0
+
+
+async def test_monitor_inbox_handles_store_error_during_processing() -> None:
+    from app.engine.inbox_monitor import _process_unseen_batch
+    from tests.fixtures.imap import FakeIMAPResponse
+
+    messages = [
+        {
+            "from": "privacy@spokeo.com",
+            "subject": "Confirm",
+            "body": "Click https://spokeo.com/confirm",
+        }
+    ]
+    fake = FakeIMAP(messages=messages)
+
+    async def broken_store(*args: object, **kwargs: object) -> FakeIMAPResponse:
+        raise RuntimeError("STORE failed")
+
+    fake.store = broken_store  # type: ignore[method-assign]
+    brokers = [{"name": "Spokeo", "email": "privacy@spokeo.com", "opt_out_url": ""}]
+    count = await _process_unseen_batch(fake, brokers, db=None, dry_run=True)
+    assert count == 0
