@@ -17,6 +17,7 @@ from app.db import (
     get_eligible_brokers,
     get_latest_submission,
     get_pending_confirmations,
+    get_pipeline,
     get_recent_runs,
     get_stats,
     get_submissions_by_broker,
@@ -381,6 +382,61 @@ async def test_get_stats_with_data(db: aiosqlite.Connection) -> None:
     assert stats["total_brokers"] == 3
     assert stats["pending_manual"] == 1
     assert stats["last_run_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# Pipeline tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_empty_db(db: aiosqlite.Connection) -> None:
+    assert await get_pipeline(db) == []
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_sorted_by_method_then_name(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="Zeta", method="email")
+    await _insert_sample_broker(db, name="Alpha", method="email")
+    await _insert_sample_broker(db, name="Beta", method="form")
+    await _insert_sample_broker(db, name="Gamma", method="manual")
+
+    pipeline = await get_pipeline(db)
+    assert [(p["method"], p["name"]) for p in pipeline] == [
+        ("email", "Alpha"),
+        ("email", "Zeta"),
+        ("form", "Beta"),
+        ("manual", "Gamma"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_broker_without_submission_has_null_status(
+    db: aiosqlite.Connection,
+) -> None:
+    await _insert_sample_broker(db, name="NeverSent", method="email", opt_out_url="https://x.test")
+    pipeline = await get_pipeline(db)
+    assert len(pipeline) == 1
+    row = pipeline[0]
+    assert row["name"] == "NeverSent"
+    assert row["opt_out_url"] == "https://x.test"
+    assert row["last_status"] is None
+    assert row["last_submitted_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_reflects_most_recent_submission(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Multi", method="email")
+    await insert_submission(
+        db, {"broker_id": bid, "status": "sent", "submitted_at": "2026-01-01T00:00:00"}
+    )
+    await insert_submission(
+        db, {"broker_id": bid, "status": "confirmed", "submitted_at": "2026-06-01T00:00:00"}
+    )
+    pipeline = await get_pipeline(db)
+    assert len(pipeline) == 1
+    assert pipeline[0]["last_status"] == "confirmed"
+    assert pipeline[0]["last_submitted_at"] == "2026-06-01T00:00:00"
 
 
 # ---------------------------------------------------------------------------
