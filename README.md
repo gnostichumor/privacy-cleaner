@@ -2,7 +2,7 @@
 
 Automated data broker opt-out tool. Sends opt-out emails and submits web forms to remove personal information from 30+ data broker / people-search databases.
 
-**Status:** Phase 3 complete (browser engine). Phase 4 (IMAP inbox monitor) complete.
+**Status:** Phases 3-5 complete. Phase 6 (web dashboard) next.
 
 ## Quick Start
 
@@ -110,5 +110,5 @@ Optional sections have sensible defaults (schedule, captcha, options).
 | 2 | Email Engine (SMTP sender with Jinja2 templates) | ✅ Complete |
 | 3 | Browser Engine (Playwright form automation, CapSolver, batch) | ✅ Complete |
 | 4 | IMAP Inbox Monitor (confirmation email detection) | ✅ Complete |
-| 5 | Scheduler + Orchestration (monthly cron pipeline) | — |
+| 5 | Scheduler + Orchestration (monthly cron pipeline) | ✅ Complete |
 | 6 | Web Dashboard (stats, pipeline, manual list) | — |

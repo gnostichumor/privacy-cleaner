@@ -65,9 +65,37 @@ async def test_inbox_monitor_importable() -> None:
 
 @pytest.mark.asyncio
 async def test_scheduler_stub() -> None:
+    from unittest.mock import MagicMock, patch
+
     from app.scheduler import start_scheduler
 
-    await start_scheduler(None)
+    mock_db = MagicMock()
+    with patch("app.scheduler.AsyncIOScheduler") as mock_cls:
+        mock_scheduler = mock_cls.return_value
+        mock_scheduler.get_job.return_value = MagicMock(next_run_time=None)
+        mock_scheduler.start = MagicMock()
+
+        from app.config import (
+            Address,
+            Config,
+            EmailConfig,
+            OptionsConfig,
+            ProfileConfig,
+            ScheduleConfig,
+        )
+
+        config = Config(
+            profile=ProfileConfig(
+                first_name="T",
+                last_name="T",
+                email="t@t.com",
+                addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+            ),
+            email=EmailConfig(smtp_host="localhost"),
+            schedule=ScheduleConfig(),
+            options=OptionsConfig(),
+        )
+        await start_scheduler(config, mock_db)
 
 
 def test_health_route() -> None:

@@ -1,7 +1,7 @@
 # Agent Context — privacy-cleaner
 
 Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container.
-**Phase 3 complete. Phase 4 complete.** Email engine, browser engine, and action serialization implemented and tested. IMAP inbox monitor (detection + link clicking) both implemented and wired as FastAPI background tasks. Scheduler remains stub.
+**Phase 5 complete.** Email engine, browser engine, IMAP inbox monitor, and monthly scheduler all implemented and tested. Scheduler wired into FastAPI lifespan with AsyncIOScheduler cron trigger. Phase 6 (web dashboard) is next.
 
 **Before starting any work:** review `startup-checklist.md`, install dependencies, and run `make check` to confirm a clean baseline.
 
@@ -36,7 +36,7 @@ app/logging_config.py  # setup_logging() — structured stdout logging ✓
 app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
 app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib — monitor_inbox(), process_confirmation_queue(), MIME/domain helpers, CLI ✓
-app/scheduler.py       # APScheduler monthly cron (stub — Phase 5, callable, logs intent)
+app/scheduler.py       # APScheduler monthly cron — start_scheduler(), run_orchestration() (email→form→manual), run tracking ✓
 app/web/routes.py      # APIRouter: /health live ✓ (dashboard routes in Phase 6)
 migrations/            # Alembic: env.py (DATABASE_URL override) + versions/8458da365fd4 (initial_schema) ✓
 data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions), 5 manual ✓

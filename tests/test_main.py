@@ -145,7 +145,11 @@ def test_lifespan_launches_and_stops_background_tasks() -> None:
             patch("app.main.init_db", new_callable=AsyncMock),
             patch("app.main.monitor_inbox", new_callable=AsyncMock) as mock_monitor,
             patch("app.main.process_confirmation_queue", new_callable=AsyncMock) as mock_queue,
+            patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
         ):
+            from unittest.mock import MagicMock
+
+            mock_scheduler.return_value = MagicMock()
 
             async def _run() -> None:
                 async with main_mod.lifespan(main_mod.app):
