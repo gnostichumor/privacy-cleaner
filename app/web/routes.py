@@ -115,7 +115,9 @@ async def api_runs(
         runs = await get_recent_runs(conn, limit=12)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return [{**r, "run_id": r.pop("id")} for r in runs]
+    for r in runs:
+        r["run_id"] = r.pop("id")
+    return runs
 
 
 @router.post("/api/submit/{broker_id}")
