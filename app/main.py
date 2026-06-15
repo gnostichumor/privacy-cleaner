@@ -62,3 +62,11 @@ async def get_config() -> Config:
         msg = "Config not loaded — application not started properly"
         raise RuntimeError(msg)
     return _config
+
+
+async def get_db() -> aiosqlite.Connection:
+    """FastAPI dependency: returns the shared aiosqlite connection."""
+    if _db is None:
+        msg = "Database not connected — application not started properly"
+        raise RuntimeError(msg)
+    return _db
