@@ -8,10 +8,12 @@ All API routes are async and read/write the shared aiosqlite connection that
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 
 from app.config import Config
 from app.db import (
@@ -45,6 +47,17 @@ async def get_app_config() -> Config:
 
 DbConn = Annotated[aiosqlite.Connection, Depends(get_db_conn)]
 AppConfig = Annotated[Config, Depends(get_app_config)]
+
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+@router.get("/")
+async def dashboard() -> FileResponse:
+    """Serve the single-page dashboard."""
+    index = _STATIC_DIR / "index.html"
+    if not index.is_file():
+        raise HTTPException(status_code=404, detail="Dashboard not found")
+    return FileResponse(index, media_type="text/html")
 
 
 @router.get("/health")
