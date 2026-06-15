@@ -1,4 +1,4 @@
-"""FastAPI app entrypoint. Lifespan: init_db on startup. Mounts web router."""
+"""FastAPI app entrypoint. Lifespan: init_db + background monitors. Mounts web router."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from app.config import Config, load_config
 from app.db import init_db
+from app.engine.inbox_monitor import monitor_inbox, process_confirmation_queue
 from app.web.routes import router
 
 logger = logging.getLogger(__name__)
@@ -27,8 +28,17 @@ async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[
     _db = await aiosqlite.connect("/app/state.db")
     await init_db(_db)
     logger.info("Database initialized")
+
+    stop_event = asyncio.Event()
+    tasks = [
+        asyncio.create_task(monitor_inbox(_config, _db, stop_event=stop_event)),
+        asyncio.create_task(process_confirmation_queue(_config, _db, stop_event=stop_event)),
+    ]
+    logger.info("Inbox monitor and confirmation processor started")
     yield
     # shutdown
+    stop_event.set()
+    await asyncio.gather(*tasks, return_exceptions=True)
     if _db:
         await _db.close()
     logger.info("Application shutdown complete")

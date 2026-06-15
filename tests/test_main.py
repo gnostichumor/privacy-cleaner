@@ -107,3 +107,57 @@ def test_unknown_path_returns_404(app_and_client: Any) -> None:
     _app, client, _config = app_and_client
     response = client.get("/nonexistent")
     assert response.status_code == 404
+
+
+def test_lifespan_launches_and_stops_background_tasks() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(
+            smtp_host="localhost",
+            imap_host="imap.example.com",
+            imap_user="user",
+            imap_password="pass",  # pragma: allowlist secret
+        ),
+        options=OptionsConfig(),
+    )
+    mock_db = AsyncMock()
+
+    saved_config = main_mod._config
+    saved_db = main_mod._db
+
+    try:
+        with (
+            patch("app.main.load_config", return_value=config),
+            patch(
+                "app.main.aiosqlite.connect",
+                new=AsyncMock(return_value=mock_db),
+            ),
+            patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.monitor_inbox", new_callable=AsyncMock) as mock_monitor,
+            patch("app.main.process_confirmation_queue", new_callable=AsyncMock) as mock_queue,
+        ):
+
+            async def _run() -> None:
+                async with main_mod.lifespan(main_mod.app):
+                    mock_monitor.assert_called_once()
+                    mock_queue.assert_called_once()
+
+                    call_args = mock_monitor.call_args
+                    assert isinstance(call_args.kwargs.get("stop_event"), asyncio.Event)
+
+            asyncio.run(_run())
+
+        mock_db.close.assert_called_once()
+    finally:
+        main_mod._config = saved_config
+        main_mod._db = saved_db

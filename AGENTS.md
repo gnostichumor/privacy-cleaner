@@ -1,7 +1,7 @@
 # Agent Context — privacy-cleaner
 
 Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container.
-**Phase 3 complete. Phase 4 in progress.** Email engine, browser engine, and action serialization implemented and tested. IMAP inbox monitor (detection + link clicking) both implemented. Scheduler remains stub.
+**Phase 3 complete. Phase 4 complete.** Email engine, browser engine, and action serialization implemented and tested. IMAP inbox monitor (detection + link clicking) both implemented and wired as FastAPI background tasks. Scheduler remains stub.
 
 **Before starting any work:** review `startup-checklist.md`, install dependencies, and run `make check` to confirm a clean baseline.
 
@@ -53,7 +53,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
 | `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, `_validate_navigation_url()`, `_sanitize_error()`, `_record_failed_submission()`, `_failed_result()`, `_block_private_requests()`, CLI (--dry-run, --broker) | 42 | 76% |
 | `app/engine/inbox_monitor.py` | `monitor_inbox()`, `_connect_imap()`, `_process_unseen_batch()`, `_process_unseen_message()`, `_extract_sender_domain()`, `_extract_plain_body()`, `_find_confirmation_link()`, `_extract_domain_from_email()`, `_extract_domain_from_url()`, `_match_brokers_by_domain()`, `process_confirmation_queue()`, `_resolve_submission_id()`, CLI (--dry-run, --interval, --once, --process-queue) | 74 | 85% |
-| `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager), `get_config()` (dependency), `_config`, `_db` | 5 | 67% |
+| `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager w/ background tasks), `get_config()` (dependency), `_config`, `_db` | 6 | 97% |
 | `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
 | `migrations/` | `8458da365fd4_initial_schema` — `upgrade()` executes all DDL, `downgrade()` drops in reverse dependency order | 3 | — |
