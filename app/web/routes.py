@@ -13,12 +13,18 @@ from typing import Annotated, Any
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.config import Config
 from app.db import (
+    get_broker,
     get_brokers_by_method,
+    get_latest_submission,
     get_pipeline,
     get_recent_runs,
     get_stats,
+    update_submission_status,
 )
+from app.engine.browser_engine import run_broker_form
+from app.engine.email_engine import send_optout_email
 
 router = APIRouter()
 
@@ -30,7 +36,15 @@ async def get_db_conn() -> aiosqlite.Connection:
     return await get_db()
 
 
+async def get_app_config() -> Config:
+    """Dependency: the loaded Config from app.main."""
+    from app.main import get_config
+
+    return await get_config()
+
+
 DbConn = Annotated[aiosqlite.Connection, Depends(get_db_conn)]
+AppConfig = Annotated[Config, Depends(get_app_config)]
 
 
 @router.get("/health")
@@ -89,3 +103,49 @@ async def api_runs(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return [{**r, "run_id": r.pop("id")} for r in runs]
+
+
+@router.post("/api/submit/{broker_id}")
+async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[str, Any]:
+    """Trigger a single broker's opt-out. Dispatches by method; manual brokers
+    are rejected (400). Honors config.options.dry_run."""
+    broker = await get_broker(conn, broker_id)
+    if broker is None:
+        raise HTTPException(status_code=404, detail=f"Broker {broker_id} not found")
+
+    method = broker.get("method")
+    if method == "manual":
+        raise HTTPException(status_code=400, detail="Manual brokers cannot be automated")
+
+    dry_run = config.options.dry_run
+    try:
+        if method == "email":
+            result = await send_optout_email(
+                broker, config.profile, config.email, dry_run=dry_run, db=conn
+            )
+        elif method == "form":
+            result = await run_broker_form(broker, config.profile, config, dry_run=dry_run, db=conn)
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported method: {method}")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — surface engine failures as 500
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return {"broker_id": broker_id, "status": result.get("status")}
+
+
+@router.post("/api/confirm/{broker_id}")
+async def api_confirm(broker_id: int, conn: DbConn) -> dict[str, Any]:
+    """Mark a broker's latest submission confirmed ("Mark Done"). 404 if the
+    broker has no submission to confirm."""
+    submission = await get_latest_submission(conn, broker_id)
+    if submission is None:
+        raise HTTPException(
+            status_code=404, detail=f"No submission to confirm for broker {broker_id}"
+        )
+    try:
+        await update_submission_status(conn, submission["id"], "confirmed")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"broker_id": broker_id, "status": "confirmed"}
