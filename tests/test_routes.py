@@ -243,3 +243,49 @@ async def test_db_error_returns_500(
     resp = await client.get("/api/stats")
     assert resp.status_code == 500
     assert "db exploded" in resp.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# API key authentication
+# ---------------------------------------------------------------------------
+
+
+async def test_api_open_when_no_key_configured(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    # Default fixture config has no dashboard_api_key -> auth disabled.
+    client, _ = client_db
+    assert (await client.get("/api/stats")).status_code == 200
+
+
+async def test_api_requires_key_when_configured(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    from pydantic import SecretStr
+
+    client, _ = client_db
+    main_mod._config.options.dashboard_api_key = SecretStr("s3cret")  # type: ignore[union-attr]
+
+    # No header -> 401
+    assert (await client.get("/api/stats")).status_code == 401
+    # Wrong key -> 401
+    assert (await client.get("/api/stats", headers={"X-API-Key": "nope"})).status_code == 401
+    # Correct key -> 200
+    assert (await client.get("/api/stats", headers={"X-API-Key": "s3cret"})).status_code == 200
+    # Health stays open regardless.
+    assert (await client.get("/health")).status_code == 200
+
+
+async def test_submit_requires_key_when_configured(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    from pydantic import SecretStr
+
+    client, conn = client_db
+    main_mod._config.options.dashboard_api_key = SecretStr("s3cret")  # type: ignore[union-attr]
+    bid = await insert_broker(conn, {"name": "E1", "method": "email"})
+
+    assert (await client.post(f"/api/submit/{bid}")).status_code == 401
+    assert (
+        await client.post(f"/api/submit/{bid}", headers={"X-API-Key": "s3cret"})
+    ).status_code == 200

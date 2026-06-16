@@ -8,11 +8,12 @@ All API routes are async and read/write the shared aiosqlite connection that
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 from typing import Annotated, Any
 
 import aiosqlite
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
 
 from app.config import Config
@@ -48,6 +49,22 @@ async def get_app_config() -> Config:
 DbConn = Annotated[aiosqlite.Connection, Depends(get_db_conn)]
 AppConfig = Annotated[Config, Depends(get_app_config)]
 
+
+async def require_api_key(
+    config: AppConfig,
+    x_api_key: Annotated[str | None, Header()] = None,
+) -> None:
+    """Guard all /api/* routes. If no key is configured, auth is disabled;
+    otherwise the request must present a matching ``X-API-Key`` header."""
+    expected = config.options.dashboard_api_key.get_secret_value()
+    if not expected:
+        return
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+RequireApiKey = Depends(require_api_key)
+
 _STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -66,7 +83,7 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/api/stats")
+@router.get("/api/stats", dependencies=[RequireApiKey])
 async def api_stats(conn: DbConn) -> dict[str, Any]:
     """Dashboard stats bar: totals, sent this cycle, confirmed, pending manual."""
     try:
@@ -75,7 +92,7 @@ async def api_stats(conn: DbConn) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.get("/api/pipeline")
+@router.get("/api/pipeline", dependencies=[RequireApiKey])
 async def api_pipeline(
     conn: DbConn,
 ) -> list[dict[str, Any]]:
@@ -86,7 +103,7 @@ async def api_pipeline(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.get("/api/manual")
+@router.get("/api/manual", dependencies=[RequireApiKey])
 async def api_manual(
     conn: DbConn,
 ) -> list[dict[str, Any]]:
@@ -106,7 +123,7 @@ async def api_manual(
     ]
 
 
-@router.get("/api/runs")
+@router.get("/api/runs", dependencies=[RequireApiKey])
 async def api_runs(
     conn: DbConn,
 ) -> list[dict[str, Any]]:
@@ -120,7 +137,7 @@ async def api_runs(
     return runs
 
 
-@router.post("/api/submit/{broker_id}")
+@router.post("/api/submit/{broker_id}", dependencies=[RequireApiKey])
 async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[str, Any]:
     """Trigger a single broker's opt-out. Dispatches by method; manual brokers
     are rejected (400). Honors config.options.dry_run."""
@@ -150,7 +167,7 @@ async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[st
     return {"broker_id": broker_id, "status": result.get("status")}
 
 
-@router.post("/api/confirm/{broker_id}")
+@router.post("/api/confirm/{broker_id}", dependencies=[RequireApiKey])
 async def api_confirm(broker_id: int, conn: DbConn) -> dict[str, Any]:
     """Mark a broker's latest submission confirmed ("Mark Done"). 404 if the
     broker has no submission to confirm."""

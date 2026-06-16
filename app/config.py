@@ -74,6 +74,9 @@ class OptionsConfig(BaseModel):
     dry_run: bool = False
     log_level: str = "INFO"
     validate_urls: bool = True
+    # When set, all /api/* routes require this key via the X-API-Key header.
+    # Empty = auth disabled (a startup warning is logged).
+    dashboard_api_key: SecretStr = SecretStr("")
 
 
 class Config(BaseModel):
@@ -90,6 +93,7 @@ _SECRET_ENV: dict[tuple[str, str], str] = {
     ("email", "smtp_password"): "SMTP_PASSWORD",
     ("email", "imap_password"): "IMAP_PASSWORD",
     ("captcha", "api_key"): "CAPSOLVER_API_KEY",
+    ("options", "dashboard_api_key"): "DASHBOARD_API_KEY",
 }
 
 
