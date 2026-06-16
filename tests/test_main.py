@@ -156,6 +156,8 @@ def test_supervise_runs_coro_to_completion() -> None:
 def test_lifespan_launches_and_stops_background_tasks() -> None:
     from unittest.mock import AsyncMock, patch
 
+    from pydantic import SecretStr
+
     import app.main as main_mod
     from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
 
@@ -170,7 +172,7 @@ def test_lifespan_launches_and_stops_background_tasks() -> None:
             smtp_host="localhost",
             imap_host="imap.example.com",
             imap_user="user",
-            imap_password="pass",  # pragma: allowlist secret
+            imap_password=SecretStr("pass"),  # pragma: allowlist secret
         ),
         options=OptionsConfig(),
     )
@@ -206,6 +208,54 @@ def test_lifespan_launches_and_stops_background_tasks() -> None:
             asyncio.run(_run())
 
         mock_db.close.assert_called_once()
+    finally:
+        main_mod._config = saved_config
+        main_mod._db = saved_db
+
+
+def test_lifespan_uses_env_driven_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONFIG_PATH / DATABASE_PATH drive the paths the lifespan loads from."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+    monkeypatch.setenv("CONFIG_PATH", "/tmp/from-env-config.yaml")
+    monkeypatch.setenv("DATABASE_PATH", "/tmp/from-env-state.db")
+
+    saved_config = main_mod._config
+    saved_db = main_mod._db
+    try:
+        with (
+            patch("app.main.load_config", return_value=config) as mock_load,
+            patch(
+                "app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())
+            ) as mock_connect,
+            patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.monitor_inbox", new_callable=AsyncMock),
+            patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
+            patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
+        ):
+            mock_scheduler.return_value = MagicMock()
+
+            async def _run() -> None:
+                async with main_mod.lifespan(main_mod.app):
+                    pass
+
+            asyncio.run(_run())
+
+        mock_load.assert_called_once_with("/tmp/from-env-config.yaml")
+        mock_connect.assert_called_once_with("/tmp/from-env-state.db")
     finally:
         main_mod._config = saved_config
         main_mod._db = saved_db

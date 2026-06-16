@@ -695,14 +695,14 @@ if __name__ == "__main__":  # pragma: no cover
         )
         args = parser.parse_args()
 
-        from app.config import load_config
+        from app.config import get_config_path, get_database_path, load_config
         from app.db import get_all_brokers, init_db
 
-        config = load_config("/app/config.yaml")
+        config = load_config(get_config_path())
         if args.dry_run:
             config.options.dry_run = True
 
-        async with _aiosqlite.connect("/app/state.db") as db:
+        async with _aiosqlite.connect(get_database_path()) as db:
             await init_db(db)
 
             if args.broker:
