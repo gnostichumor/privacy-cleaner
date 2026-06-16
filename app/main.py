@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from app.config import Config, get_config_path, get_database_path, load_config
 from app.db import init_db
 from app.engine.inbox_monitor import monitor_inbox, process_confirmation_queue
+from app.logging_config import setup_logging
 from app.scheduler import start_scheduler
 from app.web.routes import router
 
@@ -37,6 +38,7 @@ async def _supervise(coro: Awaitable[None], name: str) -> None:
 async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[None]:  # type: ignore[name-defined]
     global _config, _db
     _config = load_config(get_config_path())
+    setup_logging(_config.options.log_level, _config.options.log_format)
     if not _config.options.dashboard_api_key.get_secret_value():
         logger.warning(
             "Dashboard API is UNAUTHENTICATED — no dashboard_api_key / DASHBOARD_API_KEY "

@@ -128,10 +128,10 @@ scheduler liveness; surface `submissions.error_message` and run failure detail i
 dashboard. Optionally expose minimal Prometheus-style metrics.
 
 **Beads:**
-- [ ] Structured logging formatter (keep human logs in dev).
-- [ ] `/health` deep check (DB ping, scheduler alive) vs. shallow `/livez`.
-- [ ] Surface failure reasons per broker/run in the UI.
-- [ ] (Optional) `/metrics` counters for sent/confirmed/failed.
+- [x] Structured logging formatter (`JsonFormatter`; `log_format: text|json`, default text). `setup_logging()` now wired into the lifespan (previously defined but never called).
+- [ ] Deep readiness check at `/readyz` (DB ping + scheduler alive); `/health` stays shallow (liveness).
+- [ ] Surface failure reasons per broker *and* per run in the UI (per-run needs a `runs.error_detail` migration; redact the email-engine error path).
+- [ ] (Deferred → bead `open-delete-jjo`) `/metrics` counters for sent/confirmed/failed.
 
 ### P1-3 — Config & DB paths are hardcoded
 **Observed:** `app/main.py` hardcodes `/app/config.yaml` and `/app/state.db`; tests must

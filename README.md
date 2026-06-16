@@ -47,7 +47,7 @@ app/
 ├── db.py              # DDL + 20 CRUD functions + action serialization & schema validation (aiosqlite)
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
-├── logging_config.py  # Structured stdout logging
+├── logging_config.py  # Text or JSON stdout logging (log_format: text|json)
 ├── scheduler.py       # APScheduler monthly cron ✅
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅

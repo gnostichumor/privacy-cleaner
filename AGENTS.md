@@ -33,7 +33,7 @@ app/main.py           # FastAPI entrypoint, lifespan (load config, init db, shut
 app/config.py          # Pydantic v2 models, load_config(), get_config_path()/get_database_path() — Address, Profile, Email, Schedule, Captcha, Options, Config ✓
 app/db.py              # DDL + full CRUD + action serialization, aiosqlite, raw parameterized SQL, 4 tables + 4 indexes ✓
 app/email_templates.py # 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMATION_REQUIRED) ✓
-app/logging_config.py  # setup_logging() — structured stdout logging ✓
+app/logging_config.py  # setup_logging(level, fmt) + JsonFormatter — text or JSON stdout logging; wired in main.py lifespan ✓
 app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
 app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib — monitor_inbox(), process_confirmation_queue(), MIME/domain helpers, CLI ✓
@@ -92,7 +92,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - Config: Pydantic v2 models, loaded at startup, passed as FastAPI dependency `Depends(get_config)`.
 - Config path: `CONFIG_PATH` env var, default `/app/config.yaml:ro` (resolved via `config.get_config_path()`). Tests use temp YAML files. Both resolvers are read by `app/main.py` lifespan and the three engine `__main__` CLIs.
 - Errors: raise, never swallow. Log at call site before re-raising.
-- Logging: `logging.getLogger(__name__)` in every module.
+- Logging: `logging.getLogger(__name__)` in every module. The lifespan calls `setup_logging(log_level, log_format)`; `log_format: text|json` (config option) selects human-readable vs structured JSON output.
 - Ruff: line-length 100, E501 ignored. `ANN` enforced except tests/, scripts/, migrations/versions/.
 - Mypy: strict mode. `disallow_untyped_decorators = false` for tests/ and app.web.routes.
 - Alembic for DB migrations. Manual migrations only (no autogenerate since raw SQL). `migrations/env.py` reads `DATABASE_URL` env var for SQLite path.
