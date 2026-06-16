@@ -63,7 +63,7 @@ def test_config_loads_and_returns_correct_types() -> None:
     assert config.schedule.inter_request_delay_seconds == 5
     assert config.schedule.re_lists_after_days == 30
     assert config.captcha.provider == "capsolver"
-    assert config.captcha.api_key == ""
+    assert config.captcha.api_key.get_secret_value() == ""
     assert config.options.screenshot_on_error is False
     assert config.options.dry_run is False
     assert config.options.log_level == "INFO"
@@ -324,3 +324,38 @@ def test_imap_poll_interval_override() -> None:
         path = _write_config(data, tmp)
         config = load_config(path)
     assert config.email.imap_poll_interval_seconds == 300
+
+
+# ---------------------------------------------------------------------------
+# Secret handling
+# ---------------------------------------------------------------------------
+
+
+def test_secret_fields_are_masked_but_retrievable() -> None:
+    from pydantic import SecretStr
+
+    from app.config import CaptchaConfig, EmailConfig
+
+    email = EmailConfig(
+        smtp_host="smtp.example.com",
+        smtp_password=SecretStr("smtp-topsecret"),  # pragma: allowlist secret
+        imap_password=SecretStr("imap-topsecret"),  # pragma: allowlist secret
+    )
+    captcha = CaptchaConfig(api_key=SecretStr("capsolver-topsecret"))  # pragma: allowlist secret
+
+    blob = (
+        repr(email)
+        + str(email)
+        + email.model_dump_json()
+        + repr(captcha)
+        + captcha.model_dump_json()
+    )
+    # Secrets must never appear in reprs/logs/dumps.
+    assert "smtp-topsecret" not in blob
+    assert "imap-topsecret" not in blob
+    assert "capsolver-topsecret" not in blob
+
+    # ...but the real value is retrievable for use at the call site.
+    assert email.smtp_password.get_secret_value() == "smtp-topsecret"
+    assert email.imap_password.get_secret_value() == "imap-topsecret"
+    assert captcha.api_key.get_secret_value() == "capsolver-topsecret"

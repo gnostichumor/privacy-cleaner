@@ -84,7 +84,7 @@ async def _solve_captcha_if_needed(
     """
     if not broker.get("requires_captcha"):
         return None
-    if not config.captcha.api_key:
+    if not config.captcha.api_key.get_secret_value():
         logger.warning(
             "CAPTCHA required for %s but no API key configured",
             broker["name"],
@@ -94,7 +94,7 @@ async def _solve_captcha_if_needed(
     try:  # pragma: no cover
         import capsolver
 
-        capsolver.api_key = config.captcha.api_key
+        capsolver.api_key = config.captcha.api_key.get_secret_value()
 
         website_url = page.url
         sitekey: str | None = await page.evaluate(
@@ -344,7 +344,7 @@ async def run_broker_form(
         }
 
     # --- CAPTCHA pre-flight check (no browser needed) --------------------
-    if broker.get("requires_captcha") and not config.captcha.api_key:
+    if broker.get("requires_captcha") and not config.captcha.api_key.get_secret_value():
         error_msg = "CAPTCHA required but no API key configured"
         logger.warning("%s: %s", broker_name, error_msg)
         await _record_failed_submission(db, broker_id, broker_name, error_msg)
@@ -441,7 +441,7 @@ async def _execute_actions_on_page(
         raise ValueError(f"No URL configured for {broker_name}")
 
     # CAPTCHA solving (metadata-driven)
-    if broker.get("requires_captcha") and config.captcha.api_key:
+    if broker.get("requires_captcha") and config.captcha.api_key.get_secret_value():
         try:
             captcha_token = await _solve_captcha_if_needed(broker, config, page)
             if captcha_token is None:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +39,11 @@ class EmailConfig(BaseModel):
     smtp_host: str
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: SecretStr = SecretStr("")
     imap_host: str = ""
     imap_port: int = 993
     imap_user: str = ""
-    imap_password: str = ""
+    imap_password: SecretStr = SecretStr("")
     imap_poll_interval_seconds: int = 900
     default_template: str = "TEMPLATE_GENERIC"
 
@@ -65,7 +65,7 @@ class ScheduleConfig(BaseModel):
 
 class CaptchaConfig(BaseModel):
     provider: str = "capsolver"
-    api_key: str = ""
+    api_key: SecretStr = SecretStr("")
 
 
 class OptionsConfig(BaseModel):
