@@ -93,6 +93,22 @@ _SECRET_ENV: dict[tuple[str, str], str] = {
 }
 
 
+def _warn_if_world_readable(config_path: Path) -> None:
+    """Warn if the config file is group/other-accessible — it may hold secrets."""
+    try:
+        mode = config_path.stat().st_mode
+    except OSError:
+        return
+    if mode & 0o077:
+        logger.warning(
+            "Config file %s is group/other-readable (mode %o) and may contain "
+            "secrets. Restrict it with: chmod 600 %s",
+            config_path,
+            mode & 0o777,
+            config_path,
+        )
+
+
 def _apply_secret_env(raw: dict[str, Any]) -> None:
     """Override secret fields in the raw config from environment variables."""
     for (section, key), env_name in _SECRET_ENV.items():
@@ -123,6 +139,8 @@ def load_config(path: str) -> Config:
     if not config_path.exists():
         msg = f"Config file not found: {config_path.resolve()}"
         raise FileNotFoundError(msg)
+
+    _warn_if_world_readable(config_path)
 
     raw: dict[str, Any] = yaml.safe_load(config_path.read_text()) or {}
 

@@ -384,3 +384,49 @@ def test_secrets_sourced_from_env_override_yaml(monkeypatch: pytest.MonkeyPatch)
     assert config.email.smtp_password.get_secret_value() == "env-smtp"
     assert config.email.imap_password.get_secret_value() == "env-imap"
     assert config.captcha.api_key.get_secret_value() == "env-capsolver"
+
+
+def test_world_readable_config_warns(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+    import os
+
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        os.chmod(path, 0o644)  # group- and world-readable
+        with caplog.at_level(logging.WARNING, logger="app.config"):
+            load_config(path)
+    assert any("readable" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_owner_only_config_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+    import os
+
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        os.chmod(path, 0o600)  # owner-only
+        with caplog.at_level(logging.WARNING, logger="app.config"):
+            load_config(path)
+    assert not any("readable" in r.getMessage().lower() for r in caplog.records)
