@@ -430,3 +430,43 @@ def test_owner_only_config_does_not_warn(caplog: pytest.LogCaptureFixture) -> No
         with caplog.at_level(logging.WARNING, logger="app.config"):
             load_config(path)
     assert not any("readable" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_get_config_path_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without CONFIG_PATH set, the container default is returned."""
+    from app.config import DEFAULT_CONFIG_PATH, get_config_path
+
+    monkeypatch.delenv("CONFIG_PATH", raising=False)
+    assert get_config_path() == DEFAULT_CONFIG_PATH
+
+
+def test_get_config_path_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONFIG_PATH overrides the default."""
+    from app.config import get_config_path
+
+    monkeypatch.setenv("CONFIG_PATH", "/tmp/custom-config.yaml")
+    assert get_config_path() == "/tmp/custom-config.yaml"
+
+
+def test_get_database_path_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without DATABASE_PATH set, the container default is returned."""
+    from app.config import DEFAULT_DATABASE_PATH, get_database_path
+
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    assert get_database_path() == DEFAULT_DATABASE_PATH
+
+
+def test_get_database_path_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DATABASE_PATH overrides the default."""
+    from app.config import get_database_path
+
+    monkeypatch.setenv("DATABASE_PATH", "/tmp/custom-state.db")
+    assert get_database_path() == "/tmp/custom-state.db"
+
+
+def test_path_defaults_match_container_layout() -> None:
+    """Defaults retain the documented /app container paths."""
+    from app.config import DEFAULT_CONFIG_PATH, DEFAULT_DATABASE_PATH
+
+    assert DEFAULT_CONFIG_PATH == "/app/config.yaml"
+    assert DEFAULT_DATABASE_PATH == "/app/state.db"

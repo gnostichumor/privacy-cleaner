@@ -107,9 +107,21 @@ secret-free:
 | `SMTP_PASSWORD` | `email.smtp_password` |
 | `IMAP_PASSWORD` | `email.imap_password` |
 | `CAPSOLVER_API_KEY` | `captcha.api_key` |
+| `DASHBOARD_API_KEY` | `options.dashboard_api_key` |
 
 If you keep secrets in `config.yaml` instead, restrict it (`chmod 600 config.yaml`) —
 `load_config` warns when the file is group/other-readable.
+
+### File paths
+
+The config file and SQLite DB locations default to the container layout
+(`/app/config.yaml`, `/app/state.db`) and can be overridden via environment so
+local, CI, and container runs behave identically:
+
+| Env var | Default | Selects |
+|---------|---------|---------|
+| `CONFIG_PATH` | `/app/config.yaml` | config YAML loaded at startup and by the engine CLIs |
+| `DATABASE_PATH` | `/app/state.db` | SQLite database file |
 
 ## Broker Coverage
 

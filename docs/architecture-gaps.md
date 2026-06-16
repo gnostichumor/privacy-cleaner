@@ -141,8 +141,8 @@ monkeypatch module globals (`main._db`) to inject state.
 defaults retained. Makes local/CI/container behavior identical and simplifies tests.
 
 **Beads:**
-- [ ] Env-driven config/db paths with current defaults.
-- [ ] Refactor lifespan to use them; update tests to set env instead of globals.
+- [x] Env-driven config/db paths with current defaults (`CONFIG_PATH` / `DATABASE_PATH` via `config.get_config_path()` / `get_database_path()`).
+- [x] Refactor lifespan + engine CLIs to use them; lifespan test asserts env-driven paths.
 
 ### P1-4 — Supply-chain hygiene missing
 **Observed:** `.github/` has only `ci.yml`; no Dependabot/Renovate, no `pip-audit`/Trivy,
