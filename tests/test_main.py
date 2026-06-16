@@ -109,6 +109,50 @@ def test_unknown_path_returns_404(app_and_client: Any) -> None:
     assert response.status_code == 404
 
 
+def test_supervise_swallows_and_logs_crash(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    import app.main as main_mod
+
+    async def _boom() -> None:
+        msg = "background boom"
+        raise RuntimeError(msg)
+
+    with caplog.at_level(logging.ERROR, logger=main_mod.logger.name):
+        # Does NOT raise — the crash is caught and logged.
+        asyncio.run(main_mod._supervise(_boom(), "worker"))
+
+    assert any("worker" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_supervise_propagates_cancellation() -> None:
+    import app.main as main_mod
+
+    async def _runner() -> None:
+        async def _never() -> None:
+            await asyncio.Event().wait()  # blocks forever
+
+        task = asyncio.create_task(main_mod._supervise(_never(), "worker"))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_runner())
+
+
+def test_supervise_runs_coro_to_completion() -> None:
+    import app.main as main_mod
+
+    seen: list[str] = []
+
+    async def _ok() -> None:
+        seen.append("ran")
+
+    asyncio.run(main_mod._supervise(_ok(), "worker"))
+    assert seen == ["ran"]
+
+
 def test_lifespan_launches_and_stops_background_tasks() -> None:
     from unittest.mock import AsyncMock, patch
 
