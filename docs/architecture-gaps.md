@@ -154,11 +154,11 @@ image scanning, CODEOWNERS, and move to a hash-locked lockfile (`uv` preferred â
 collapses the two-file split). For a *security* tool this is table stakes.
 
 **Beads:**
-- [ ] `.github/dependabot.yml` (pip + github-actions).
-- [ ] CI: dependency audit + (optional) Trivy image scan.
-- [ ] CI: enforce secret scan.
-- [ ] CODEOWNERS.
-- [ ] Evaluate `uv` lockfile migration (separate spike).
+- [x] `.github/dependabot.yml` (pip + github-actions + docker).
+- [x] CI: dependency audit (`pip-audit` on runtime + dev) + Trivy filesystem scan. Trivy *image* scan deferred to the P2-4 container job (avoids building the heavy Playwright image twice).
+- [x] CI: enforce secret scan (`detect-secrets-hook` against `.secrets.baseline`).
+- [x] CODEOWNERS.
+- [ ] Evaluate `uv` lockfile migration (separate spike â€” tracked as follow-up bead `open-delete-uxq`).
 
 ---
 
