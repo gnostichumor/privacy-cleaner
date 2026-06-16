@@ -100,8 +100,24 @@
     function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
     function fmtDate(s) { return s ? esc(String(s).replace("T", " ").slice(0, 16)) : "—"; }
 
+    // --- API key (optional; only required when the server has one set) -----
+    const KEY_STORE = "privacyCleanerApiKey";
+    function getKey() { try { return localStorage.getItem(KEY_STORE) || ""; } catch (e) { return ""; } }
+    function setKey(k) { try { localStorage.setItem(KEY_STORE, k); } catch (e) { /* ignore */ } }
+
+    async function apiFetch(path, opts = {}, retried = false) {
+      const key = getKey();
+      const headers = Object.assign({}, opts.headers, key ? { "X-API-Key": key } : {});
+      const r = await fetch(path, Object.assign({}, opts, { headers }));
+      if (r.status === 401 && !retried) {
+        const entered = window.prompt("API key required for this dashboard:");
+        if (entered) { setKey(entered); return apiFetch(path, opts, true); }
+      }
+      return r;
+    }
+
     async function getJSON(path) {
-      const r = await fetch(path);
+      const r = await apiFetch(path);
       if (!r.ok) throw new Error(path + " -> " + r.status);
       return r.json();
     }
@@ -171,7 +187,7 @@
     async function act(btn, path) {
       btn.disabled = true; btn.textContent = "…";
       try {
-        const r = await fetch(path, { method: "POST" });
+        const r = await apiFetch(path, { method: "POST" });
         if (!r.ok) throw new Error(await r.text());
         await loadPipeline(); await loadStats();
       } catch (e) { btn.disabled = false; btn.textContent = "Retry"; }
