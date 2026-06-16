@@ -21,6 +21,7 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 | `make clean` | remove __pycache__, *.pyc, state.db |
 
 - `make lint` does NOT type-check. Use `make check` for the full gate.
+- CI (`.github/workflows/ci.yml`) has two jobs: `check` (lint + format + mypy + pytest) and `security` (`pip-audit` on both requirements files, `detect-secrets-hook` enforcing `.secrets.baseline`, and a Trivy filesystem scan failing on CRITICAL/HIGH). Dependabot (`.github/dependabot.yml`) watches pip + github-actions + docker; CODEOWNERS gates review.
 - Non-root user in Dockerfile: the Noble base image's built-in `pwuser` (UID 1001) — do not change.
 - Prod Python 3.12 (Docker, Noble base image); dev venv 3.12. Code targets 3.12 (uses `datetime.UTC`, 3.11+), so the base image MUST ship ≥3.12.
 - `scripts/` `tests/` `migrations/versions/` have per-file ruff lint ignores; see `pyproject.toml`.

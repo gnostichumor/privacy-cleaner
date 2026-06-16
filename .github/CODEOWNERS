@@ -1,0 +1,10 @@
+# Default owner for everything in the repo.
+* @gnostichumor
+
+# Security-sensitive surfaces — review carefully.
+/.github/                 @gnostichumor
+/app/config.py            @gnostichumor
+/app/web/                 @gnostichumor
+/data/brokers.yaml        @gnostichumor
+/Dockerfile               @gnostichumor
+/docker-compose.yml       @gnostichumor
