@@ -583,3 +583,34 @@ async def get_stats(conn: aiosqlite.Connection) -> dict[str, Any]:
         "pending_manual": pending_manual,
         "last_run_at": last_run_at,
     }
+
+
+async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
+    """Return every broker joined to its most recent submission, for the
+    dashboard pipeline table. Sorted by method then name. Brokers with no
+    submission have ``last_status`` and ``last_submitted_at`` set to ``None``."""
+    cursor = await conn.execute(
+        """SELECT b.id, b.name, b.method, b.opt_out_url,
+                  s.status, s.submitted_at
+           FROM brokers b
+           LEFT JOIN submissions s
+             ON s.id = (
+                 SELECT id FROM submissions
+                 WHERE broker_id = b.id
+                 ORDER BY submitted_at DESC, id DESC
+                 LIMIT 1
+             )
+           ORDER BY b.method, b.name"""
+    )
+    rows = await cursor.fetchall()
+    return [
+        {
+            "broker_id": r[0],
+            "name": r[1],
+            "method": r[2],
+            "opt_out_url": r[3],
+            "last_status": r[4],
+            "last_submitted_at": r[5],
+        }
+        for r in rows
+    ]

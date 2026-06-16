@@ -1,7 +1,7 @@
-FROM mcr.microsoft.com/playwright/python:v1.44.0-jammy
+FROM mcr.microsoft.com/playwright/python:v1.60.0-noble
 
-RUN groupadd --gid 1001 appuser \
- && useradd --uid 1001 --gid appuser --shell /bin/bash --create-home appuser
+# The Noble Playwright image ships a non-root user "pwuser" at UID/GID 1001;
+# reuse it rather than creating a conflicting appuser at the same UID.
 
 WORKDIR /app
 
@@ -12,8 +12,8 @@ RUN playwright install --with-deps chromium
 
 COPY . .
 
-RUN mkdir -p screenshots && chown -R appuser:appuser /app
+RUN mkdir -p screenshots && chown -R pwuser:pwuser /app
 
-USER appuser
+USER pwuser
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -2,7 +2,7 @@
 
 Automated data broker opt-out tool. Sends opt-out emails and submits web forms to remove personal information from 30+ data broker / people-search databases.
 
-**Status:** Phases 3-5 complete. Phase 6 (web dashboard) next.
+**Status:** Phases 1-6 complete. Web dashboard live at `/`.
 
 ## Quick Start
 
@@ -22,6 +22,7 @@ make build
 make run
 make import-brokers
 curl http://localhost:8080/health
+open http://localhost:8080          # dashboard: stats, pipeline, manual list, run history
 
 # Test email engine (dry run — no emails sent)
 docker compose run --rm app python -m app.engine.email_engine --dry-run
@@ -47,14 +48,15 @@ app/
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Structured stdout logging
-├── scheduler.py       # APScheduler monthly cron (stub)
+├── scheduler.py       # APScheduler monthly cron ✅
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅
 │   ├── browser_engine.py   # Playwright form automation ✅
 │   └── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
 └── web/
-    ├── routes.py      # APIRouter (/health live)
-    └── static/        # (Phase 6 dashboard)
+    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm) ✅
+    └── static/
+        └── index.html # Single-page dashboard (inline CSS+JS, no CDN) ✅
 
 data/
 └── brokers.yaml       # 30 brokers: 10 email, 15 form, 5 manual
@@ -111,4 +113,4 @@ Optional sections have sensible defaults (schedule, captcha, options).
 | 3 | Browser Engine (Playwright form automation, CapSolver, batch) | ✅ Complete |
 | 4 | IMAP Inbox Monitor (confirmation email detection) | ✅ Complete |
 | 5 | Scheduler + Orchestration (monthly cron pipeline) | ✅ Complete |
-| 6 | Web Dashboard (stats, pipeline, manual list) | — |
+| 6 | Web Dashboard (stats, pipeline, manual list, run history, submit/confirm actions) | ✅ Complete |

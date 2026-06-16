@@ -1,11 +1,166 @@
-"""FastAPI APIRouter: dashboard routes and API endpoints."""
+"""FastAPI APIRouter: dashboard routes and API endpoints.
 
-from fastapi import APIRouter
+All API routes are async and read/write the shared aiosqlite connection that
+``app.main`` owns. The DB and config dependencies are resolved lazily (inside
+``get_db_conn`` / ``get_app_config``) to avoid a circular import with
+``app.main``, which imports ``router`` from this module at startup.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Any
+
+import aiosqlite
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+
+from app.config import Config
+from app.db import (
+    get_broker,
+    get_brokers_by_method,
+    get_latest_submission,
+    get_pipeline,
+    get_recent_runs,
+    get_stats,
+    update_submission_status,
+)
+from app.engine.browser_engine import run_broker_form
+from app.engine.email_engine import send_optout_email
 
 router = APIRouter()
+
+
+async def get_db_conn() -> aiosqlite.Connection:
+    """Dependency: the shared aiosqlite connection from app.main."""
+    from app.main import get_db
+
+    return await get_db()
+
+
+async def get_app_config() -> Config:
+    """Dependency: the loaded Config from app.main."""
+    from app.main import get_config
+
+    return await get_config()
+
+
+DbConn = Annotated[aiosqlite.Connection, Depends(get_db_conn)]
+AppConfig = Annotated[Config, Depends(get_app_config)]
+
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+@router.get("/")
+async def dashboard() -> FileResponse:
+    """Serve the single-page dashboard."""
+    index = _STATIC_DIR / "index.html"
+    if not index.is_file():
+        raise HTTPException(status_code=404, detail="Dashboard not found")
+    return FileResponse(index, media_type="text/html")
 
 
 @router.get("/health")
 async def health() -> dict[str, str]:
     """Liveness probe."""
     return {"status": "ok"}
+
+
+@router.get("/api/stats")
+async def api_stats(conn: DbConn) -> dict[str, Any]:
+    """Dashboard stats bar: totals, sent this cycle, confirmed, pending manual."""
+    try:
+        return await get_stats(conn)
+    except Exception as exc:  # noqa: BLE001 — surface DB failures as 500
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/pipeline")
+async def api_pipeline(
+    conn: DbConn,
+) -> list[dict[str, Any]]:
+    """Full broker pipeline with each broker's latest submission status."""
+    try:
+        return await get_pipeline(conn)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/manual")
+async def api_manual(
+    conn: DbConn,
+) -> list[dict[str, Any]]:
+    """Manual-required brokers, projected for the sidebar list."""
+    try:
+        brokers = await get_brokers_by_method(conn, "manual")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return [
+        {
+            "broker_id": b["id"],
+            "name": b["name"],
+            "opt_out_url": b.get("opt_out_url"),
+            "notes": b.get("notes"),
+        }
+        for b in brokers
+    ]
+
+
+@router.get("/api/runs")
+async def api_runs(
+    conn: DbConn,
+) -> list[dict[str, Any]]:
+    """Run history: the last 12 runs, newest first, keyed by run_id."""
+    try:
+        runs = await get_recent_runs(conn, limit=12)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    for r in runs:
+        r["run_id"] = r.pop("id")
+    return runs
+
+
+@router.post("/api/submit/{broker_id}")
+async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[str, Any]:
+    """Trigger a single broker's opt-out. Dispatches by method; manual brokers
+    are rejected (400). Honors config.options.dry_run."""
+    broker = await get_broker(conn, broker_id)
+    if broker is None:
+        raise HTTPException(status_code=404, detail=f"Broker {broker_id} not found")
+
+    method = broker.get("method")
+    if method == "manual":
+        raise HTTPException(status_code=400, detail="Manual brokers cannot be automated")
+
+    dry_run = config.options.dry_run
+    try:
+        if method == "email":
+            result = await send_optout_email(
+                broker, config.profile, config.email, dry_run=dry_run, db=conn
+            )
+        elif method == "form":
+            result = await run_broker_form(broker, config.profile, config, dry_run=dry_run, db=conn)
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported method: {method}")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — surface engine failures as 500
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return {"broker_id": broker_id, "status": result.get("status")}
+
+
+@router.post("/api/confirm/{broker_id}")
+async def api_confirm(broker_id: int, conn: DbConn) -> dict[str, Any]:
+    """Mark a broker's latest submission confirmed ("Mark Done"). 404 if the
+    broker has no submission to confirm."""
+    submission = await get_latest_submission(conn, broker_id)
+    if submission is None:
+        raise HTTPException(
+            status_code=404, detail=f"No submission to confirm for broker {broker_id}"
+        )
+    try:
+        await update_submission_status(conn, submission["id"], "confirmed")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"broker_id": broker_id, "status": "confirmed"}

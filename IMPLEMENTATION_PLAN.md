@@ -1114,9 +1114,9 @@ async def lifespan(app: FastAPI):
 
 ---
 
-## Phase 6 — Web Dashboard
+## Phase 6 — Web Dashboard ✅ Complete
 
-### Bead 6.1 — Add dashboard API routes (`app/web/routes.py`)
+### Bead 6.1 ✅ — Add dashboard API routes (`app/web/routes.py`)
 
 **What to implement:**
 
@@ -1156,7 +1156,7 @@ All routes are async, query DB directly, return JSON.
 
 ---
 
-### Bead 6.2 — Build dashboard HTML (`app/web/static/index.html`)
+### Bead 6.2 ✅ — Build dashboard HTML (`app/web/static/index.html`)
 
 **What to implement:**
 
@@ -1207,7 +1207,7 @@ Single HTML file. No CDN dependencies. No build step. No external CSS framework.
 
 ---
 
-### Bead 6.3 — Add root redirect route (`app/web/routes.py`)
+### Bead 6.3 ✅ — Add root redirect route (`app/web/routes.py`)
 
 **What to implement:**
 

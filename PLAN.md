@@ -10,9 +10,9 @@
 
 ### Architecture
 
-- **Base image:** `mcr.microsoft.com/playwright/python:v1.44.0-jammy` (includes Python 3.12 + Playwright + Chromium/Firefox/WebKit)
+- **Base image:** `mcr.microsoft.com/playwright/python:v1.60.0-noble` (Python 3.12 + Playwright 1.60.0 + Chromium/Firefox/WebKit)
 - **Single container** — Playwright runs in-process, headless. No CDP/service split.
-- **Non-root user** `appuser` inside container
+- **Non-root user** — the base image's built-in `pwuser` (UID 1001) inside container
 - **Volumes:** `config.yaml` (read-only), `state.db` (persist SQLite), `screenshots/` (capture output)
 - **No secrets baked into image**
 
@@ -21,7 +21,7 @@
 | # | File | Lines | What it contains |
 |---|------|-------|------------------|
 | 1 | `.gitignore` | ~10 | Ignore `config.yaml`, `state.db`, `*.env`, `screenshots/`, `__pycache__/` |
-| 2 | `Dockerfile` | ~20 | `FROM playwrigh-jammy`, `groupadd`/`useradd` appuser, set `WORKDIR /app`, copy `requirements.txt`, `pip install`, copy source, `mkdir screenshots && chown`, `USER appuser`, `CMD uvicorn` |
+| 2 | `Dockerfile` | ~16 | `FROM playwright-noble`, set `WORKDIR /app`, copy `requirements.txt`, `pip install`, `playwright install chromium`, copy source, `mkdir screenshots && chown pwuser`, `USER pwuser`, `CMD uvicorn` |
 | 3 | `docker-compose.yml` | ~20 | Single `app` service, build `.`, port `8080:8080`, volumes for config/data/screenshots, env `PYTHONUNBUFFERED=1` |
 | 4 | `requirements.txt` | ~15 | FastAPI, uvicorn[standard], aiosqlite, aiosmtplib, aioimaplib, PyYAML, pydantic, APScheduler, httpx, jinja2, capsolver |
 | 5 | `config.example.yaml` | ~40 | All sections (profile, email, schedule, captcha, options) with empty/default values |

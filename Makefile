@@ -28,7 +28,7 @@ down:
 	docker compose down
 
 import-brokers:
-	docker compose run --rm app python scripts/import_brokers.py
+	docker compose run --rm app python -m scripts.import_brokers
 
 shell:
 	docker compose run --rm app bash

@@ -1,8 +1,218 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>privacy-cleaner</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>privacy-cleaner</title>
+  <style>
+    :root {
+      --bg: #0f1419; --panel: #1a2129; --border: #2a3441;
+      --text: #e6edf3; --muted: #8b98a5; --accent: #4493f8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header { padding: 16px 24px; border-bottom: 1px solid var(--border); }
+    header h1 { margin: 0; font-size: 18px; }
+    header span { color: var(--muted); font-size: 12px; }
+    main { padding: 24px; display: grid; gap: 24px; max-width: 1400px; margin: 0 auto; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 16px; transition: transform .12s, border-color .12s;
+    }
+    .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .card .num { font-size: 28px; font-weight: 600; }
+    .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .card.confirmed .num { color: #3fb950; }
+    .card.manual .num { color: #d29922; }
+    .cols { display: grid; grid-template-columns: 4fr 1fr; gap: 24px; align-items: start; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    }
+    .panel h2 { margin: 0; padding: 12px 16px; font-size: 13px; border-bottom: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    th { color: var(--muted); font-weight: 500; cursor: pointer; user-select: none; }
+    th.sortable:hover { color: var(--text); }
+    tr:last-child td { border-bottom: none; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+    .badge.sent { background: #1f3a5f; color: #79c0ff; }
+    .badge.submitted { background: #103d3a; color: #56d4c9; }
+    .badge.confirmed { background: #14361f; color: #3fb950; }
+    .badge.failed { background: #3d1418; color: #f85149; }
+    .badge.manual, .badge.skipped, .badge.pending { background: #2a3441; color: var(--muted); }
+    .badge.running { background: #3a2f12; color: #d29922; }
+    .badge.completed { background: #14361f; color: #3fb950; }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 6px;
+      padding: 4px 10px; font-size: 12px; cursor: pointer;
+    }
+    button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+    button:disabled { opacity: .5; cursor: default; }
+    .manual-list { list-style: none; margin: 0; padding: 0; }
+    .manual-list li { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    .manual-list li:last-child { border-bottom: none; }
+    .manual-list a { color: var(--accent); text-decoration: none; }
+    .manual-list .notes {
+      color: var(--muted); font-size: 12px; margin-top: 4px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .msg { padding: 16px; color: var(--muted); }
+    .msg a { color: var(--accent); cursor: pointer; }
+  </style>
+</head>
 <body>
-  <h1>privacy-cleaner</h1>
-  <p>Dashboard loading…</p>
+  <header>
+    <h1>privacy-cleaner <span id="last-run"></span></h1>
+  </header>
+  <main>
+    <section class="stats" id="stats">
+      <div class="msg">Loading…</div>
+    </section>
+    <div class="cols">
+      <section class="panel">
+        <h2>Pipeline</h2>
+        <div id="pipeline"><div class="msg">Loading…</div></div>
+      </section>
+      <section class="panel">
+        <h2>Manual required</h2>
+        <div id="manual"><div class="msg">Loading…</div></div>
+      </section>
+    </div>
+    <section class="panel">
+      <h2>Run history</h2>
+      <div id="runs"><div class="msg">Loading…</div></div>
+    </section>
+  </main>
+
+  <script>
+    "use strict";
+
+    const REFRESH_MS = 30000;
+    let pipelineData = [];
+    let sortKey = "method";
+    let sortDir = 1;
+
+    function el(html) { const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; }
+    function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+    function fmtDate(s) { return s ? esc(String(s).replace("T", " ").slice(0, 16)) : "—"; }
+
+    async function getJSON(path) {
+      const r = await fetch(path);
+      if (!r.ok) throw new Error(path + " -> " + r.status);
+      return r.json();
+    }
+
+    function panelError(id, retryFn) {
+      const node = document.getElementById(id);
+      node.innerHTML = '<div class="msg">Failed to load. <a>Retry</a></div>';
+      node.querySelector("a").addEventListener("click", retryFn);
+    }
+
+    // --- Stats -------------------------------------------------------------
+    async function loadStats() {
+      try {
+        const s = await getJSON("/api/stats");
+        document.getElementById("last-run").textContent =
+          s.last_run_at ? "· last run " + fmtDate(s.last_run_at) : "· no runs yet";
+        const cards = [
+          ["Total brokers", s.total_brokers, ""],
+          ["Sent this cycle", s.sent_this_cycle, ""],
+          ["Confirmed", s.confirmed, "confirmed"],
+          ["Pending manual", s.pending_manual, "manual"],
+        ];
+        document.getElementById("stats").innerHTML = cards.map(([label, num, cls]) =>
+          '<div class="card ' + cls + '"><div class="num">' + esc(num) +
+          '</div><div class="label">' + esc(label) + '</div></div>').join("");
+      } catch (e) { panelError("stats", loadStats); }
+    }
+
+    // --- Pipeline ----------------------------------------------------------
+    const SUBMITTABLE = { email: true, form: true };
+
+    function renderPipeline() {
+      const rows = pipelineData.slice().sort((a, b) => {
+        const x = (a[sortKey] == null ? "" : a[sortKey]);
+        const y = (b[sortKey] == null ? "" : b[sortKey]);
+        return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
+      });
+      const head = ["name", "method", "last_status"].map(k =>
+        '<th class="sortable" data-key="' + k + '">' +
+        ({ name: "Broker", method: "Method", last_status: "Status" }[k]) +
+        (sortKey === k ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>").join("");
+      const body = rows.map(r => {
+        const status = r.last_status || "pending";
+        const action = SUBMITTABLE[r.method]
+          ? '<button data-submit="' + r.broker_id + '">Submit Now</button>'
+          : '<button class="ghost" data-confirm="' + r.broker_id + '">Mark Done</button>';
+        return "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.method) +
+          '</td><td><span class="badge ' + esc(status) + '">' + esc(status) + "</span></td><td>" +
+          fmtDate(r.last_submitted_at) + "</td><td>" + action + "</td></tr>";
+      }).join("");
+      document.getElementById("pipeline").innerHTML =
+        "<table><thead><tr>" + head + "<th>Last submitted</th><th>Action</th></tr></thead><tbody>" +
+        (body || '<tr><td colspan="5" class="msg">No brokers</td></tr>') + "</tbody></table>";
+
+      document.querySelectorAll("#pipeline th.sortable").forEach(th =>
+        th.addEventListener("click", () => {
+          const k = th.dataset.key;
+          if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
+          renderPipeline();
+        }));
+      document.querySelectorAll("#pipeline [data-submit]").forEach(b =>
+        b.addEventListener("click", () => act(b, "/api/submit/" + b.dataset.submit)));
+      document.querySelectorAll("#pipeline [data-confirm]").forEach(b =>
+        b.addEventListener("click", () => act(b, "/api/confirm/" + b.dataset.confirm)));
+    }
+
+    async function act(btn, path) {
+      btn.disabled = true; btn.textContent = "…";
+      try {
+        const r = await fetch(path, { method: "POST" });
+        if (!r.ok) throw new Error(await r.text());
+        await loadPipeline(); await loadStats();
+      } catch (e) { btn.disabled = false; btn.textContent = "Retry"; }
+    }
+
+    async function loadPipeline() {
+      try { pipelineData = await getJSON("/api/pipeline"); renderPipeline(); }
+      catch (e) { panelError("pipeline", loadPipeline); }
+    }
+
+    // --- Manual ------------------------------------------------------------
+    async function loadManual() {
+      try {
+        const items = await getJSON("/api/manual");
+        document.getElementById("manual").innerHTML = items.length
+          ? '<ul class="manual-list">' + items.map(m =>
+              "<li><a href=" + '"' + esc(m.opt_out_url) + '"' + ' target="_blank" rel="noopener">' +
+              esc(m.name) + '</a><div class="notes">' + esc(m.notes) + "</div></li>").join("") + "</ul>"
+          : '<div class="msg">None</div>';
+      } catch (e) { panelError("manual", loadManual); }
+    }
+
+    // --- Runs --------------------------------------------------------------
+    async function loadRuns() {
+      try {
+        const runs = await getJSON("/api/runs");
+        const body = runs.map(r =>
+          "<tr><td>" + fmtDate(r.started_at) + "</td><td>" + esc(r.total_brokers) +
+          "</td><td>" + esc(r.sent_count) + "</td><td>" + esc(r.failed_count) +
+          "</td><td>" + esc(r.skipped_count) + "</td><td>" + esc(r.manual_count) +
+          '</td><td><span class="badge ' + esc(r.status) + '">' + esc(r.status) + "</span></td></tr>").join("");
+        document.getElementById("runs").innerHTML =
+          "<table><thead><tr><th>Date</th><th>Total</th><th>Sent</th><th>Failed</th>" +
+          "<th>Skipped</th><th>Manual</th><th>Status</th></tr></thead><tbody>" +
+          (body || '<tr><td colspan="7" class="msg">No runs yet</td></tr>') + "</tbody></table>";
+      } catch (e) { panelError("runs", loadRuns); }
+    }
+
+    function loadAll() { loadStats(); loadPipeline(); loadManual(); loadRuns(); }
+    loadAll();
+    setInterval(loadAll, REFRESH_MS);
+  </script>
 </body>
 </html>
