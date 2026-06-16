@@ -63,7 +63,7 @@ def test_config_loads_and_returns_correct_types() -> None:
     assert config.schedule.inter_request_delay_seconds == 5
     assert config.schedule.re_lists_after_days == 30
     assert config.captcha.provider == "capsolver"
-    assert config.captcha.api_key == ""
+    assert config.captcha.api_key.get_secret_value() == ""
     assert config.options.screenshot_on_error is False
     assert config.options.dry_run is False
     assert config.options.log_level == "INFO"
@@ -324,3 +324,109 @@ def test_imap_poll_interval_override() -> None:
         path = _write_config(data, tmp)
         config = load_config(path)
     assert config.email.imap_poll_interval_seconds == 300
+
+
+# ---------------------------------------------------------------------------
+# Secret handling
+# ---------------------------------------------------------------------------
+
+
+def test_secret_fields_are_masked_but_retrievable() -> None:
+    from pydantic import SecretStr
+
+    from app.config import CaptchaConfig, EmailConfig
+
+    email = EmailConfig(
+        smtp_host="smtp.example.com",
+        smtp_password=SecretStr("smtp-topsecret"),  # pragma: allowlist secret
+        imap_password=SecretStr("imap-topsecret"),  # pragma: allowlist secret
+    )
+    captcha = CaptchaConfig(api_key=SecretStr("capsolver-topsecret"))  # pragma: allowlist secret
+
+    blob = (
+        repr(email)
+        + str(email)
+        + email.model_dump_json()
+        + repr(captcha)
+        + captcha.model_dump_json()
+    )
+    # Secrets must never appear in reprs/logs/dumps.
+    assert "smtp-topsecret" not in blob
+    assert "imap-topsecret" not in blob
+    assert "capsolver-topsecret" not in blob
+
+    # ...but the real value is retrievable for use at the call site.
+    assert email.smtp_password.get_secret_value() == "smtp-topsecret"
+    assert email.imap_password.get_secret_value() == "imap-topsecret"
+    assert captcha.api_key.get_secret_value() == "capsolver-topsecret"
+
+
+def test_secrets_sourced_from_env_override_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMTP_PASSWORD", "env-smtp")  # pragma: allowlist secret
+    monkeypatch.setenv("IMAP_PASSWORD", "env-imap")  # pragma: allowlist secret
+    monkeypatch.setenv("CAPSOLVER_API_KEY", "env-capsolver")  # pragma: allowlist secret
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        # No secrets in the YAML at all.
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+
+    assert config.email.smtp_password.get_secret_value() == "env-smtp"
+    assert config.email.imap_password.get_secret_value() == "env-imap"
+    assert config.captcha.api_key.get_secret_value() == "env-capsolver"
+
+
+def test_world_readable_config_warns(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+    import os
+
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        os.chmod(path, 0o644)  # group- and world-readable
+        with caplog.at_level(logging.WARNING, logger="app.config"):
+            load_config(path)
+    assert any("readable" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_owner_only_config_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+    import os
+
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        os.chmod(path, 0o600)  # owner-only
+        with caplog.at_level(logging.WARNING, logger="app.config"):
+            load_config(path)
+    assert not any("readable" in r.getMessage().lower() for r in caplog.records)

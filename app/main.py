@@ -38,6 +38,11 @@ async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[
     global _config, _db
     config_path = "/app/config.yaml"
     _config = load_config(config_path)
+    if not _config.options.dashboard_api_key.get_secret_value():
+        logger.warning(
+            "Dashboard API is UNAUTHENTICATED — no dashboard_api_key / DASHBOARD_API_KEY "
+            "set. Set one before exposing port 8080 beyond localhost."
+        )
     _db = await aiosqlite.connect("/app/state.db")
     await init_db(_db)
     logger.info("Database initialized")

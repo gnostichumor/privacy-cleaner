@@ -1,3 +1,10 @@
+# Secrets (smtp_password, imap_password, captcha.api_key) are best supplied via
+# environment variables, which override any value here so this file can stay
+# secret-free:
+#   SMTP_PASSWORD, IMAP_PASSWORD, CAPSOLVER_API_KEY
+# If you do put secrets in this file, restrict it: chmod 600 config.yaml
+# (load_config warns when the file is group/other-readable).
+
 profile:
   first_name: ""
   last_name: ""
@@ -13,11 +20,11 @@ email:
   smtp_host: ""
   smtp_port: 587
   smtp_user: ""
-  smtp_password: ""
+  smtp_password: ""  # prefer the SMTP_PASSWORD env var
   imap_host: ""
   imap_port: 993
   imap_user: ""
-  imap_password: ""
+  imap_password: ""  # prefer the IMAP_PASSWORD env var
   imap_poll_interval_seconds: 900  # seconds between IMAP inbox polls (default: 15min)
   default_template: "TEMPLATE_GENERIC"  # TEMPLATE_GENERIC, TEMPLATE_CCPA, or TEMPLATE_CONFIRMATION_REQUIRED
 
@@ -29,7 +36,7 @@ schedule:
 
 captcha:
   provider: "capsolver"
-  api_key: ""
+  api_key: ""  # prefer the CAPSOLVER_API_KEY env var
 
 options:
   screenshot_on_error: true

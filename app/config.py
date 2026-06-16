@@ -1,11 +1,12 @@
 """Config loading and validation via Pydantic models."""
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,11 @@ class EmailConfig(BaseModel):
     smtp_host: str
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: SecretStr = SecretStr("")
     imap_host: str = ""
     imap_port: int = 993
     imap_user: str = ""
-    imap_password: str = ""
+    imap_password: SecretStr = SecretStr("")
     imap_poll_interval_seconds: int = 900
     default_template: str = "TEMPLATE_GENERIC"
 
@@ -65,7 +66,7 @@ class ScheduleConfig(BaseModel):
 
 class CaptchaConfig(BaseModel):
     provider: str = "capsolver"
-    api_key: str = ""
+    api_key: SecretStr = SecretStr("")
 
 
 class OptionsConfig(BaseModel):
@@ -73,6 +74,9 @@ class OptionsConfig(BaseModel):
     dry_run: bool = False
     log_level: str = "INFO"
     validate_urls: bool = True
+    # When set, all /api/* routes require this key via the X-API-Key header.
+    # Empty = auth disabled (a startup warning is logged).
+    dashboard_api_key: SecretStr = SecretStr("")
 
 
 class Config(BaseModel):
@@ -81,6 +85,45 @@ class Config(BaseModel):
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     captcha: CaptchaConfig = Field(default_factory=CaptchaConfig)
     options: OptionsConfig = Field(default_factory=OptionsConfig)
+
+
+# Secret env vars override the corresponding (section, key) in the YAML, so the
+# config file can stay secret-free. Env always wins (12-factor).
+_SECRET_ENV: dict[tuple[str, str], str] = {
+    ("email", "smtp_password"): "SMTP_PASSWORD",
+    ("email", "imap_password"): "IMAP_PASSWORD",
+    ("captcha", "api_key"): "CAPSOLVER_API_KEY",
+    ("options", "dashboard_api_key"): "DASHBOARD_API_KEY",
+}
+
+
+def _warn_if_world_readable(config_path: Path) -> None:
+    """Warn if the config file is group/other-accessible — it may hold secrets."""
+    try:
+        mode = config_path.stat().st_mode
+    except OSError:
+        return
+    if mode & 0o077:
+        logger.warning(
+            "Config file %s is group/other-readable (mode %o) and may contain "
+            "secrets. Restrict it with: chmod 600 %s",
+            config_path,
+            mode & 0o777,
+            config_path,
+        )
+
+
+def _apply_secret_env(raw: dict[str, Any]) -> None:
+    """Override secret fields in the raw config from environment variables."""
+    for (section, key), env_name in _SECRET_ENV.items():
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        existing = raw.get(section)
+        if not isinstance(existing, dict):
+            existing = {}
+            raw[section] = existing
+        existing[key] = value
 
 
 def load_config(path: str) -> Config:
@@ -101,6 +144,8 @@ def load_config(path: str) -> Config:
         msg = f"Config file not found: {config_path.resolve()}"
         raise FileNotFoundError(msg)
 
+    _warn_if_world_readable(config_path)
+
     raw: dict[str, Any] = yaml.safe_load(config_path.read_text()) or {}
 
     # Top-level section validation
@@ -108,6 +153,9 @@ def load_config(path: str) -> Config:
         if section not in raw or raw[section] is None:
             msg = f"Missing required config section: '{section}'"
             raise ValueError(msg)
+
+    # Secrets may come from the environment instead of the YAML file.
+    _apply_secret_env(raw)
 
     try:
         config = Config.model_validate(raw)

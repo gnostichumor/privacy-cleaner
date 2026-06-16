@@ -349,7 +349,7 @@ async def monitor_inbox(
                 email_cfg.imap_host,
                 email_cfg.imap_port,
                 email_cfg.imap_user,
-                email_cfg.imap_password,
+                email_cfg.imap_password.get_secret_value(),
             )
 
             # Select INBOX
@@ -621,7 +621,7 @@ if __name__ == "__main__":  # pragma: no cover
                     email_cfg.imap_host,
                     email_cfg.imap_port,
                     email_cfg.imap_user,
-                    email_cfg.imap_password,
+                    email_cfg.imap_password.get_secret_value(),
                 )
                 try:
                     await imap.select("INBOX")

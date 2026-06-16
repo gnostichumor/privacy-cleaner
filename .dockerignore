@@ -1,0 +1,41 @@
+# Keep secrets, local state, and bulk out of the Docker build context.
+# The Dockerfile does `COPY . .`, so anything not excluded here ships in the image.
+
+# Secrets & local config/state (NEVER in an image)
+.env
+*.env
+config.yaml
+state.db
+state.db-*
+screenshots/
+
+# Version control & worktrees
+.git
+.gitignore
+.github/
+.claude/
+.beads/
+
+# Python caches & build artifacts
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Dev tooling & docs not needed at runtime
+tests/
+docs/
+*.md
+.pre-commit-config.yaml
+.secrets.baseline
+opencode.json
+.omo/
+.opencode/

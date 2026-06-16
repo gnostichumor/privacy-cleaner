@@ -77,7 +77,7 @@ async def send_optout_email(
             hostname=smtp_config.smtp_host,
             port=smtp_config.smtp_port,
             username=smtp_config.smtp_user or None,
-            password=smtp_config.smtp_password or None,
+            password=smtp_config.smtp_password.get_secret_value() or None,
         ) as client:
             errors, response = await client.send_message(message)
             logger.info("Sent to %s: %s", broker_name, response)
