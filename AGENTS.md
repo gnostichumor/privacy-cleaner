@@ -29,7 +29,7 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 
 ```
 app/main.py           # FastAPI entrypoint, lifespan (load config, init db, shutdown) ✓
-app/config.py          # Pydantic v2 models, load_config() — Address, Profile, Email, Schedule, Captcha, Options, Config ✓
+app/config.py          # Pydantic v2 models, load_config(), get_config_path()/get_database_path() — Address, Profile, Email, Schedule, Captcha, Options, Config ✓
 app/db.py              # DDL + full CRUD + action serialization, aiosqlite, raw parameterized SQL, 4 tables + 4 indexes ✓
 app/email_templates.py # 3 Jinja2 plain-text templates (GENERIC, CCPA, CONFIRMATION_REQUIRED) ✓
 app/logging_config.py  # setup_logging() — structured stdout logging ✓
@@ -48,7 +48,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
-| `app/config.py` | `load_config(path) → Config`, `Config`, `ProfileConfig`, `EmailConfig` (incl. `imap_poll_interval_seconds`), `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 16 | 99% |
+| `app/config.py` | `load_config(path) → Config`, `get_config_path()`, `get_database_path()`, `DEFAULT_CONFIG_PATH`, `DEFAULT_DATABASE_PATH`, `Config`, `ProfileConfig`, `EmailConfig` (incl. `imap_poll_interval_seconds`), `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 21 | 97% |
 | `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `get_pipeline()`, `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 44 | 95% |
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
@@ -87,9 +87,9 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 
 - All async. No sync I/O in app/. Stub functions use `async` signatures with `*args, **kwargs`.
 - DB: raw SQL, parameterized queries. No ORM. aiosqlite. `Row` objects from aiosqlite accessible via indexing.
-- DB path: `/app/state.db` in container. Tests use in-memory (`:memory:`) or temp files.
+- DB path: `DATABASE_PATH` env var, default `/app/state.db` (resolved via `config.get_database_path()`). Tests use in-memory (`:memory:`) or temp files.
 - Config: Pydantic v2 models, loaded at startup, passed as FastAPI dependency `Depends(get_config)`.
-- Config path: `/app/config.yaml:ro` in container. Tests use temp YAML files.
+- Config path: `CONFIG_PATH` env var, default `/app/config.yaml:ro` (resolved via `config.get_config_path()`). Tests use temp YAML files. Both resolvers are read by `app/main.py` lifespan and the three engine `__main__` CLIs.
 - Errors: raise, never swallow. Log at call site before re-raising.
 - Logging: `logging.getLogger(__name__)` in every module.
 - Ruff: line-length 100, E501 ignored. `ANN` enforced except tests/, scripts/, migrations/versions/.

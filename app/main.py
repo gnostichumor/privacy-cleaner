@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 import aiosqlite
 from fastapi import FastAPI
 
-from app.config import Config, load_config
+from app.config import Config, get_config_path, get_database_path, load_config
 from app.db import init_db
 from app.engine.inbox_monitor import monitor_inbox, process_confirmation_queue
 from app.scheduler import start_scheduler
@@ -36,14 +36,13 @@ async def _supervise(coro: Awaitable[None], name: str) -> None:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[None]:  # type: ignore[name-defined]
     global _config, _db
-    config_path = "/app/config.yaml"
-    _config = load_config(config_path)
+    _config = load_config(get_config_path())
     if not _config.options.dashboard_api_key.get_secret_value():
         logger.warning(
             "Dashboard API is UNAUTHENTICATED — no dashboard_api_key / DASHBOARD_API_KEY "
             "set. Set one before exposing port 8080 beyond localhost."
         )
-    _db = await aiosqlite.connect("/app/state.db")
+    _db = await aiosqlite.connect(get_database_path())
     await init_db(_db)
     logger.info("Database initialized")
 

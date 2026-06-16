@@ -12,6 +12,20 @@ logger = logging.getLogger(__name__)
 
 KNOWN_TEMPLATES = {"TEMPLATE_GENERIC", "TEMPLATE_CCPA", "TEMPLATE_CONFIRMATION_REQUIRED"}
 
+# Container defaults; overridable via env so local/CI/container behave identically.
+DEFAULT_CONFIG_PATH = "/app/config.yaml"
+DEFAULT_DATABASE_PATH = "/app/state.db"
+
+
+def get_config_path() -> str:
+    """Resolve the config file path from CONFIG_PATH, defaulting to the container layout."""
+    return os.environ.get("CONFIG_PATH", DEFAULT_CONFIG_PATH)
+
+
+def get_database_path() -> str:
+    """Resolve the SQLite DB path from DATABASE_PATH, defaulting to the container layout."""
+    return os.environ.get("DATABASE_PATH", DEFAULT_DATABASE_PATH)
+
 
 class Address(BaseModel):
     street: str
