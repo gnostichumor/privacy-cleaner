@@ -2,11 +2,17 @@ services:
   app:
     build: .
     ports:
-      - "8080:8080"
+      # Bind to loopback only — the dashboard triggers real outbound requests.
+      # Front with a reverse proxy (and set DASHBOARD_API_KEY) to expose it.
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./state.db:/app/state.db
       - ./screenshots:/app/screenshots
     environment:
       PYTHONUNBUFFERED: "1"
+      DASHBOARD_API_KEY: "${DASHBOARD_API_KEY:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      IMAP_PASSWORD: "${IMAP_PASSWORD:-}"
+      CAPSOLVER_API_KEY: "${CAPSOLVER_API_KEY:-}"
     restart: unless-stopped
