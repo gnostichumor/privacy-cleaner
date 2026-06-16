@@ -49,6 +49,7 @@ app/
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Text or JSON stdout logging (log_format: text|json)
+├── redaction.py       # Shared PII redaction for stored/surfaced errors
 ├── scheduler.py       # APScheduler monthly cron ✅
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅

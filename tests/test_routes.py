@@ -99,6 +99,7 @@ async def test_pipeline_sorted_and_projected(
         "opt_out_url",
         "last_status",
         "last_submitted_at",
+        "last_error",
     }
 
 

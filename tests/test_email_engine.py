@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import aiosqlite
 import pytest
+from pydantic import SecretStr
 
 from app.config import Address, EmailConfig, ProfileConfig
 from app.db import get_latest_submission, init_db, insert_broker
@@ -28,7 +29,7 @@ SMTP_CONFIG = EmailConfig(
     smtp_host="smtp.example.com",
     smtp_port=587,
     smtp_user="user@example.com",
-    smtp_password="testpass",  # pragma: allowlist secret
+    smtp_password=SecretStr("testpass"),  # pragma: allowlist secret
 )
 
 
@@ -128,6 +129,27 @@ class TestSendOptoutEmail:
         assert latest is not None
         assert latest["status"] == "failed"
         assert "connection refused" in (latest["error_message"] or "").lower()
+
+    async def test_failure_error_message_redacts_pii(self, db: aiosqlite.Connection) -> None:
+        broker = _email_broker("Acxiom", "optout@acxiom.com")
+        broker["id"] = await insert_broker(db, broker)
+        fake = FakeSMTP()
+        # An exception message that leaks the recipient address must be redacted
+        # before it is persisted (and later surfaced in the dashboard).
+        fake._fail_with = ("send_message", Exception("rejected recipient optout@acxiom.com"))
+
+        with (
+            patch("app.engine.email_engine.aiosmtplib.SMTP", return_value=fake),
+            pytest.raises(Exception),  # noqa: B017
+        ):
+            await send_optout_email(broker, PROFILE, SMTP_CONFIG, db=db)
+
+        latest = await get_latest_submission(db, broker["id"])  # type: ignore[arg-type]
+        assert latest is not None
+        assert latest["status"] == "failed"
+        error = latest["error_message"] or ""
+        assert "optout@acxiom.com" not in error
+        assert "[EMAIL]" in error
 
     async def test_smtp_auth_failure_records_failed(self, db: aiosqlite.Connection) -> None:
         broker = _email_broker("Acxiom", "optout@acxiom.com")

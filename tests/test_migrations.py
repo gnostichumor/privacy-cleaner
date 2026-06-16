@@ -56,7 +56,7 @@ def test_alembic_downgrade_drops_tables() -> None:
         cfg = _alembic_cfg(db_url)
 
         upgrade(cfg, "head")
-        downgrade(cfg, "-1")
+        downgrade(cfg, "base")  # unwind the full migration chain
 
         conn = sqlite3.connect(db_path)
         user_tables = {
@@ -68,6 +68,19 @@ def test_alembic_downgrade_drops_tables() -> None:
         # All user tables should be dropped
         assert user_tables == set()
         conn.close()
+
+
+def test_runs_has_error_detail_column() -> None:
+    """The runs table gains an error_detail column at head."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = str(Path(tmp) / "test.db")
+        cfg = _alembic_cfg(f"sqlite:///{db_path}")
+        upgrade(cfg, "head")
+
+        conn = sqlite3.connect(db_path)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+        conn.close()
+        assert "error_detail" in cols
 
 
 def test_alembic_round_trip() -> None:

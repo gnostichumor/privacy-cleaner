@@ -164,8 +164,13 @@
         const action = SUBMITTABLE[r.method]
           ? '<button data-submit="' + r.broker_id + '">Submit Now</button>'
           : '<button class="ghost" data-confirm="' + r.broker_id + '">Mark Done</button>';
+        const errTitle = r.last_error ? ' title="' + esc(r.last_error) + '"' : "";
+        const errNote = r.last_error
+          ? '<div class="notes">' + esc(r.last_error) + "</div>"
+          : "";
         return "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.method) +
-          '</td><td><span class="badge ' + esc(status) + '">' + esc(status) + "</span></td><td>" +
+          '</td><td><span class="badge ' + esc(status) + '"' + errTitle + ">" + esc(status) +
+          "</span>" + errNote + "</td><td>" +
           fmtDate(r.last_submitted_at) + "</td><td>" + action + "</td></tr>";
       }).join("");
       document.getElementById("pipeline").innerHTML =
@@ -214,11 +219,14 @@
     async function loadRuns() {
       try {
         const runs = await getJSON("/api/runs");
-        const body = runs.map(r =>
-          "<tr><td>" + fmtDate(r.started_at) + "</td><td>" + esc(r.total_brokers) +
-          "</td><td>" + esc(r.sent_count) + "</td><td>" + esc(r.failed_count) +
-          "</td><td>" + esc(r.skipped_count) + "</td><td>" + esc(r.manual_count) +
-          '</td><td><span class="badge ' + esc(r.status) + '">' + esc(r.status) + "</span></td></tr>").join("");
+        const body = runs.map(r => {
+          const errTitle = r.error_detail ? ' title="' + esc(r.error_detail) + '"' : "";
+          return "<tr><td>" + fmtDate(r.started_at) + "</td><td>" + esc(r.total_brokers) +
+            "</td><td>" + esc(r.sent_count) + "</td><td>" + esc(r.failed_count) +
+            "</td><td>" + esc(r.skipped_count) + "</td><td>" + esc(r.manual_count) +
+            '</td><td><span class="badge ' + esc(r.status) + '"' + errTitle + ">" +
+            esc(r.status) + "</span></td></tr>";
+        }).join("");
         document.getElementById("runs").innerHTML =
           "<table><thead><tr><th>Date</th><th>Total</th><th>Sent</th><th>Failed</th>" +
           "<th>Skipped</th><th>Manual</th><th>Status</th></tr></thead><tbody>" +

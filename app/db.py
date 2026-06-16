@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS runs (
     failed_count INTEGER DEFAULT 0,
     skipped_count INTEGER DEFAULT 0,
     manual_count INTEGER DEFAULT 0,
-    status TEXT DEFAULT 'running' CHECK(status IN ('running','completed','failed'))
+    status TEXT DEFAULT 'running' CHECK(status IN ('running','completed','failed')),
+    error_detail TEXT
 );
 """
 
@@ -504,6 +505,7 @@ async def update_run(conn: aiosqlite.Connection, run_id: int, updates: dict[str,
         "skipped_count",
         "manual_count",
         "status",
+        "error_detail",
     }
     sets = []
     values: list[Any] = []
@@ -522,7 +524,8 @@ async def get_recent_runs(conn: aiosqlite.Connection, limit: int = 12) -> list[d
     """Return recent runs, newest first."""
     cursor = await conn.execute(
         """SELECT id, started_at, completed_at, total_brokers, sent_count,
-                  confirmed_count, failed_count, skipped_count, manual_count, status
+                  confirmed_count, failed_count, skipped_count, manual_count, status,
+                  error_detail
            FROM runs ORDER BY started_at DESC LIMIT ?""",
         (limit,),
     )
@@ -538,6 +541,7 @@ async def get_recent_runs(conn: aiosqlite.Connection, limit: int = 12) -> list[d
         "skipped_count",
         "manual_count",
         "status",
+        "error_detail",
     ]
     return [dict(zip(keys, r)) for r in rows]
 
@@ -591,7 +595,7 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     submission have ``last_status`` and ``last_submitted_at`` set to ``None``."""
     cursor = await conn.execute(
         """SELECT b.id, b.name, b.method, b.opt_out_url,
-                  s.status, s.submitted_at
+                  s.status, s.submitted_at, s.error_message
            FROM brokers b
            LEFT JOIN submissions s
              ON s.id = (
@@ -611,6 +615,7 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
             "opt_out_url": r[3],
             "last_status": r[4],
             "last_submitted_at": r[5],
+            "last_error": r[6],
         }
         for r in rows
     ]
