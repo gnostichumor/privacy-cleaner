@@ -92,9 +92,24 @@ make type-check # mypy only
 
 See `config.example.yaml` for the full schema. Required sections:
 - `profile` — your name, email, phone, and addresses (at least one)
-- `email` — SMTP/IMAP credentials
+- `email` — SMTP/IMAP host/user (+ credentials, see below)
 
 Optional sections have sensible defaults (schedule, captcha, options).
+
+### Secrets
+
+Credentials are typed as `SecretStr` (masked in logs) and are best supplied via
+environment variables, which override the YAML so `config.yaml` can stay
+secret-free:
+
+| Env var | Overrides |
+|---------|-----------|
+| `SMTP_PASSWORD` | `email.smtp_password` |
+| `IMAP_PASSWORD` | `email.imap_password` |
+| `CAPSOLVER_API_KEY` | `captcha.api_key` |
+
+If you keep secrets in `config.yaml` instead, restrict it (`chmod 600 config.yaml`) —
+`load_config` warns when the file is group/other-readable.
 
 ## Broker Coverage
 
