@@ -1,7 +1,7 @@
 # Agent Context — privacy-cleaner
 
 Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container.
-**Phase 5 complete.** Email engine, browser engine, IMAP inbox monitor, and monthly scheduler all implemented and tested. Scheduler wired into FastAPI lifespan with AsyncIOScheduler cron trigger. Phase 6 (web dashboard) is next.
+**Phase 6 complete.** Email engine, browser engine, IMAP inbox monitor, monthly scheduler, and the web dashboard all implemented and tested. Dashboard serves a single-page UI at `/` backed by JSON API routes (stats, pipeline, manual, runs, submit, confirm). All six planned phases are now done.
 
 **Before starting any work:** review `startup-checklist.md`, install dependencies, and run `make check` to confirm a clean baseline.
 
@@ -37,24 +37,26 @@ app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email
 app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib — monitor_inbox(), process_confirmation_queue(), MIME/domain helpers, CLI ✓
 app/scheduler.py       # APScheduler monthly cron — start_scheduler(), run_orchestration() (email→form→manual), run tracking ✓
-app/web/routes.py      # APIRouter: /health live ✓ (dashboard routes in Phase 6)
+app/web/routes.py      # APIRouter: GET / (dashboard), /health, /api/{stats,pipeline,manual,runs}, POST /api/{submit,confirm}/{id} ✓
+app/web/static/index.html  # Single-page dashboard — inline CSS+vanilla JS, 4 panels, 30s auto-refresh, no CDN ✓
 migrations/            # Alembic: env.py (DATABASE_URL override) + versions/8458da365fd4 (initial_schema) ✓
 data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions), 5 manual ✓
 scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_path params) ✓
 ```
 
-### Implemented (Phase 1 + 2 + 3)
+### Implemented (Phases 1–6)
 
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
 | `app/config.py` | `load_config(path) → Config`, `Config`, `ProfileConfig`, `EmailConfig` (incl. `imap_poll_interval_seconds`), `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 16 | 99% |
-| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 40 | 95% |
+| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()`, `get_recent_runs()`, `get_stats()`, `get_pipeline()`, `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 44 | 95% |
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
 | `app/engine/email_engine.py` | `send_optout_email()`, `send_batch()`, CLI (--dry-run, --broker) | 16 | 66% |
 | `app/engine/browser_engine.py` | `run_broker_form()`, `_execute_actions_on_page()`, `run_form_batch()`, `_resolve_template()`, `_build_screenshot_path()`, `_solve_captcha_if_needed()`, `_validate_navigation_url()`, `_sanitize_error()`, `_record_failed_submission()`, `_failed_result()`, `_block_private_requests()`, CLI (--dry-run, --broker) | 42 | 76% |
 | `app/engine/inbox_monitor.py` | `monitor_inbox()`, `_connect_imap()`, `_process_unseen_batch()`, `_process_unseen_message()`, `_extract_sender_domain()`, `_extract_plain_body()`, `_find_confirmation_link()`, `_extract_domain_from_email()`, `_extract_domain_from_url()`, `_match_brokers_by_domain()`, `process_confirmation_queue()`, `_resolve_submission_id()`, CLI (--dry-run, --interval, --once, --process-queue) | 74 | 85% |
-| `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager w/ background tasks), `get_config()` (dependency), `_config`, `_db` | 6 | 97% |
-| `app/web/routes.py` | `router` (APIRouter), `GET /health` | 5* | 100% |
+| `app/main.py` | `app` (FastAPI), `lifespan()` (asynccontextmanager w/ background tasks), `get_config()` + `get_db()` (dependencies), `_config`, `_db` | 6 | 96% |
+| `app/web/routes.py` | `router` (APIRouter), `GET /` (dashboard), `GET /health`, `GET /api/{stats,pipeline,manual,runs}`, `POST /api/submit/{id}`, `POST /api/confirm/{id}`, `get_db_conn()` + `get_app_config()` deps | 13 | 84% |
+| `app/web/static/index.html` | Single-page dashboard (4 panels, inline CSS+vanilla JS, 30s auto-refresh, no CDN) | served via `GET /` | — |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
 | `migrations/` | `8458da365fd4_initial_schema` — `upgrade()` executes all DDL, `downgrade()` drops in reverse dependency order | 3 | — |
 
