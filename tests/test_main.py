@@ -259,3 +259,47 @@ def test_lifespan_uses_env_driven_paths(monkeypatch: pytest.MonkeyPatch) -> None
     finally:
         main_mod._config = saved_config
         main_mod._db = saved_db
+
+
+def test_lifespan_configures_logging_from_config() -> None:
+    """The lifespan wires setup_logging() with the config's level and format."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(log_level="DEBUG", log_format="json"),
+    )
+
+    saved_config = main_mod._config
+    saved_db = main_mod._db
+    try:
+        with (
+            patch("app.main.load_config", return_value=config),
+            patch("app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())),
+            patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.monitor_inbox", new_callable=AsyncMock),
+            patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
+            patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
+            patch("app.main.setup_logging") as mock_setup_logging,
+        ):
+            mock_scheduler.return_value = MagicMock()
+
+            async def _run() -> None:
+                async with main_mod.lifespan(main_mod.app):
+                    pass
+
+            asyncio.run(_run())
+
+        mock_setup_logging.assert_called_once_with("DEBUG", "json")
+    finally:
+        main_mod._config = saved_config
+        main_mod._db = saved_db
