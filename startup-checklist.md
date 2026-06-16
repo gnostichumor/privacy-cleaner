@@ -28,7 +28,7 @@
   - Alembic migration `8458da365fd4` (initial_schema) — manual DDL, upgrade/downgrade tested
   - `data/brokers.yaml` — 30 brokers (10 email, 15 form, 5 manual)
 - All six phases (foundation, email, browser, IMAP, scheduler, dashboard) are implemented and tested.
-- Docker base image is `mcr.microsoft.com/playwright/python:v1.44.0-jammy` (Playwright + Python 3.12 bundled).
+- Docker base image is `mcr.microsoft.com/playwright/python:v1.60.0-noble` (Playwright 1.60.0 + Python 3.12; matches the pip `playwright` pin). Runs as the image's built-in non-root `pwuser` (UID 1001).
 - Config is mounted at `/app/config.yaml:ro` inside the container. State DB at `/app/state.db`.
 - Screenshots saved to `/app/screenshots/` (opt-in via `screenshot_on_error: true`; parameterized, overridable in tests).
 

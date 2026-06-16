@@ -21,8 +21,8 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 | `make clean` | remove __pycache__, *.pyc, state.db |
 
 - `make lint` does NOT type-check. Use `make check` for the full gate.
-- Non-root appuser (UID 1001) in Dockerfile — do not change.
-- Prod Python 3.12 (Docker); dev venv updated to 3.12.
+- Non-root user in Dockerfile: the Noble base image's built-in `pwuser` (UID 1001) — do not change.
+- Prod Python 3.12 (Docker, Noble base image); dev venv 3.12. Code targets 3.12 (uses `datetime.UTC`, 3.11+), so the base image MUST ship ≥3.12.
 - `scripts/` `tests/` `migrations/versions/` have per-file ruff lint ignores; see `pyproject.toml`.
 
 ## Architecture
@@ -126,7 +126,7 @@ Phase 6: depends on 1.2, 1.4
 ## Do not modify
 
 - `data/brokers.yaml` method/email/url fields without verifying the live opt-out URL works
-- Non-root appuser setup in Dockerfile (UID 1001, group appuser)
+- Non-root user in Dockerfile (the base image's `pwuser`, UID/GID 1001)
 - `pyproject.toml` tool config sections without updating this file
-- Docker base image (`mcr.microsoft.com/playwright/python:v1.44.0-jammy`) — includes Playwright + Python 3.12
+- Docker base image (`mcr.microsoft.com/playwright/python:v1.60.0-noble`) — Playwright 1.60.0 (matches the pip pin) + Python 3.12. Must stay ≥3.12; jammy tags ship 3.10 and break `datetime.UTC`.
 - `Makefile` `PY` variable — must reference `.venv/bin/python` for self-contained tool resolution
