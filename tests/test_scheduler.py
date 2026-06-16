@@ -203,6 +203,39 @@ async def test_run_orchestration_form_stage_failure_does_not_block_manual() -> N
     assert len(result["manual"]) == 1
 
 
+async def test_run_orchestration_failure_records_redacted_error_detail() -> None:
+    from app.scheduler import run_orchestration
+
+    config = _make_config()
+    mock_db = MagicMock(spec=aiosqlite.Connection)
+
+    with (
+        patch("app.db.get_all_brokers", new_callable=AsyncMock, return_value=[{}]),
+        patch("app.db.insert_run", new_callable=AsyncMock, return_value=7),
+        patch("app.db.update_run", new_callable=AsyncMock) as mock_update_run,
+        patch("app.engine.email_engine.send_batch", new_callable=AsyncMock, return_value=[]),
+        patch("app.engine.browser_engine.run_form_batch", new_callable=AsyncMock, return_value=[]),
+        # The manual stage isn't wrapped in an inner try/except, so a raise here
+        # hits the orchestration's outer failure handler.
+        patch(
+            "app.db.get_brokers_by_method",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("lookup failed for user@example.com"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        await run_orchestration(config, mock_db)
+
+    # The failure path must mark the run failed with a redacted reason.
+    failed_calls = [
+        c for c in mock_update_run.call_args_list if c.args[2].get("status") == "failed"
+    ]
+    assert failed_calls, "expected an update_run(status='failed') call"
+    detail = failed_calls[-1].args[2].get("error_detail") or ""
+    assert "user@example.com" not in detail
+    assert "[EMAIL]" in detail
+
+
 async def test_run_orchestration_logs_manual_brokers() -> None:
     from app.scheduler import run_orchestration
 

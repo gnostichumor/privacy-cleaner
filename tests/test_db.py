@@ -439,6 +439,39 @@ async def test_get_pipeline_reflects_most_recent_submission(db: aiosqlite.Connec
     assert pipeline[0]["last_submitted_at"] == "2026-06-01T00:00:00"
 
 
+@pytest.mark.asyncio
+async def test_get_pipeline_exposes_last_error(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Failing", method="form")
+    await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "failed",
+            "error_message": "timeout waiting for selector",
+            "submitted_at": "2026-06-01T00:00:00",
+        },
+    )
+    pipeline = await get_pipeline(db)
+    assert pipeline[0]["last_status"] == "failed"
+    assert pipeline[0]["last_error"] == "timeout waiting for selector"
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_last_error_null_without_submission(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="NeverSent", method="email")
+    pipeline = await get_pipeline(db)
+    assert pipeline[0]["last_error"] is None
+
+
+@pytest.mark.asyncio
+async def test_run_error_detail_stored_and_returned(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 1})
+    await update_run(db, rid, {"status": "failed", "error_detail": "db locked"})
+    runs = await get_recent_runs(db, limit=1)
+    assert runs[0]["status"] == "failed"
+    assert runs[0]["error_detail"] == "db locked"
+
+
 # ---------------------------------------------------------------------------
 # Edge cases
 # ---------------------------------------------------------------------------
