@@ -1,6 +1,7 @@
 """Config loading and validation via Pydantic models."""
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +84,28 @@ class Config(BaseModel):
     options: OptionsConfig = Field(default_factory=OptionsConfig)
 
 
+# Secret env vars override the corresponding (section, key) in the YAML, so the
+# config file can stay secret-free. Env always wins (12-factor).
+_SECRET_ENV: dict[tuple[str, str], str] = {
+    ("email", "smtp_password"): "SMTP_PASSWORD",
+    ("email", "imap_password"): "IMAP_PASSWORD",
+    ("captcha", "api_key"): "CAPSOLVER_API_KEY",
+}
+
+
+def _apply_secret_env(raw: dict[str, Any]) -> None:
+    """Override secret fields in the raw config from environment variables."""
+    for (section, key), env_name in _SECRET_ENV.items():
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        existing = raw.get(section)
+        if not isinstance(existing, dict):
+            existing = {}
+            raw[section] = existing
+        existing[key] = value
+
+
 def load_config(path: str) -> Config:
     """Load and validate config from a YAML file.
 
@@ -108,6 +131,9 @@ def load_config(path: str) -> Config:
         if section not in raw or raw[section] is None:
             msg = f"Missing required config section: '{section}'"
             raise ValueError(msg)
+
+    # Secrets may come from the environment instead of the YAML file.
+    _apply_secret_env(raw)
 
     try:
         config = Config.model_validate(raw)

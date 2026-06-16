@@ -359,3 +359,28 @@ def test_secret_fields_are_masked_but_retrievable() -> None:
     assert email.smtp_password.get_secret_value() == "smtp-topsecret"
     assert email.imap_password.get_secret_value() == "imap-topsecret"
     assert captcha.api_key.get_secret_value() == "capsolver-topsecret"
+
+
+def test_secrets_sourced_from_env_override_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMTP_PASSWORD", "env-smtp")  # pragma: allowlist secret
+    monkeypatch.setenv("IMAP_PASSWORD", "env-imap")  # pragma: allowlist secret
+    monkeypatch.setenv("CAPSOLVER_API_KEY", "env-capsolver")  # pragma: allowlist secret
+    data = {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        # No secrets in the YAML at all.
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write_config(data, tmp)
+        config = load_config(path)
+
+    assert config.email.smtp_password.get_secret_value() == "env-smtp"
+    assert config.email.imap_password.get_secret_value() == "env-imap"
+    assert config.captcha.api_key.get_secret_value() == "env-capsolver"
