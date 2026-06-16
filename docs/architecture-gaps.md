@@ -1,0 +1,216 @@
+# Architecture Gap Analysis
+
+**Status:** Living document — last reviewed after Phase 6 (web dashboard) merge.
+**Scope:** Operability, security, supply-chain, and process gaps around an otherwise
+solid application core. The engine layer (config → db → engines → scheduler) is well
+built; the gaps are at the *edges*.
+
+## How this is prioritized
+
+| Tier | Meaning |
+|------|---------|
+| **P0** | Must be addressed before any deployment reachable beyond `localhost`. Security / data-leak class. |
+| **P1** | Maintainability & operability. Needed before this runs unattended on a real schedule. |
+| **P2** | Polish & longevity. Raises the floor; not blocking. |
+
+Each item below maps 1:1 to a GitHub issue ("epic"); the **beads** are the atomic,
+dependency-ordered tasks inside that issue. This mirrors the project's existing
+bead-by-bead convention in `IMPLEMENTATION_PLAN.md`.
+
+> Note: the `bd` (beads) CLI is not installed in this environment and
+> `.beads/issues.jsonl` is empty, so **GitHub Issues are the canonical tracker**.
+> If the beads CLI is later installed, these can be imported from the issues.
+
+### Issue index
+
+| Item | Issue | Item | Issue |
+|------|-------|------|-------|
+| P0-1 API auth | [#5](https://github.com/gnostichumor/privacy-cleaner/issues/5) | P1-3 env paths | [#10](https://github.com/gnostichumor/privacy-cleaner/issues/10) |
+| P0-2 secrets | [#6](https://github.com/gnostichumor/privacy-cleaner/issues/6) | P1-4 supply chain | [#11](https://github.com/gnostichumor/privacy-cleaner/issues/11) |
+| P0-3 .dockerignore | [#7](https://github.com/gnostichumor/privacy-cleaner/issues/7) | P2-1 governance | [#12](https://github.com/gnostichumor/privacy-cleaner/issues/12) |
+| P1-1 job queue | [#8](https://github.com/gnostichumor/privacy-cleaner/issues/8) | P2-2 healthcheck | [#13](https://github.com/gnostichumor/privacy-cleaner/issues/13) |
+| P1-2 observability | [#9](https://github.com/gnostichumor/privacy-cleaner/issues/9) | P2-3 broker URL check | [#14](https://github.com/gnostichumor/privacy-cleaner/issues/14) |
+| | | P2-4 E2E smoke | [#15](https://github.com/gnostichumor/privacy-cleaner/issues/15) |
+| | | P2-5 audit trail | [#16](https://github.com/gnostichumor/privacy-cleaner/issues/16) |
+
+## What's already strong (so we don't regress it)
+
+- Clean all-async layering; raw parameterized SQL with (de)serialization owned in one place (`app/db.py`).
+- Declarative, data-driven form automation (`brokers.yaml` actions) with an action allow-list.
+- SSRF protection (https-only + private-IP blocking) and PII redaction of errors before DB writes.
+- Strict mypy, ruff, 85% coverage gate, pre-commit hooks, and now green CI.
+- Sensible safety defaults: ID-verification brokers forced to `method: manual`; CAPTCHA gated behind a feature flag.
+
+---
+
+## 🔴 P0 — Pre-deployment blockers
+
+### P0-1 — Dashboard & API have no authentication
+**Observed:** `app/web/routes.py` has zero auth; `POST /api/submit/{id}` and
+`POST /api/confirm/{id}` trigger real outbound legal requests. Anyone who can reach
+`:8080` can fire them. `docker-compose.yml` publishes `8080:8080` on all interfaces.
+
+**Risk:** Unauthenticated remote trigger of outbound actions; trivially abused if the
+port is ever exposed (home network, cloud VM, misconfigured proxy).
+
+**Direction:** A single shared-secret API key enforced via a FastAPI dependency on all
+state-changing routes (and ideally all `/api/*`), read from the environment. Bind the
+published port to `127.0.0.1` by default in compose. Document a reverse-proxy + real
+auth path for multi-user. Consider CSRF posture for the browser-driven POSTs.
+
+**Beads:**
+- [ ] Add `dashboard_api_key` (SecretStr) to config/env, loaded at startup.
+- [ ] `require_api_key` FastAPI dependency; 401 when missing/mismatched.
+- [ ] Apply to all `/api/*` routes (read + write); leave `/health` open for probes.
+- [ ] Front-end: send the key (header) from `index.html` fetches; prompt/store locally.
+- [ ] Bind compose port to `127.0.0.1:8080` by default.
+- [ ] Tests: 401 without/with-wrong key, 200 with key, `/health` stays open.
+
+### P0-2 — Secrets stored as plaintext in `config.yaml`
+**Observed:** `EmailConfig.smtp_password` / `imap_password` and `CaptchaConfig.api_key`
+are bare `str` fields (`app/config.py`); the mounted `config.yaml` holds live creds, and
+`.env` already contains a real Google app password.
+
+**Risk:** Credential sprawl across `config.yaml` + `.env`; easy to leak via logs, image
+layers, or backups. No guardrail against committing or world-readable secrets.
+
+**Direction:** Type secret fields as Pydantic `SecretStr`; source them from environment
+(pydantic-settings is already a dependency) so `config.yaml` carries only non-secret
+config. Add a startup check that refuses to boot if a config file containing secrets is
+world-readable. Never log secret values.
+
+**Beads:**
+- [ ] Convert password/api_key fields to `SecretStr`.
+- [ ] Bind secrets from env via pydantic-settings; keep `config.yaml` secret-free.
+- [ ] Startup guard: warn/refuse on world-readable secret files.
+- [ ] Audit log/error paths to confirm no secret is ever rendered.
+- [ ] Docs: update `config.example.yaml` + README to the env-based secret flow.
+
+### P0-3 — No `.dockerignore`
+**Observed:** Dockerfile `COPY . .` with no `.dockerignore`, so the build context ships
+`.env`, `.git`, `.venv`, `state.db`, `__pycache__`, `.coverage`, screenshots into the image.
+
+**Risk:** Secret leak into image layers; large, slow, non-reproducible builds.
+
+**Direction:** Add `.dockerignore` mirroring `.gitignore` plus `.git`, `.venv`, `tests/`,
+caches, and local DB/state.
+
+**Beads:**
+- [ ] Add `.dockerignore`.
+- [ ] Verify `docker build` context shrinks and `.env`/`state.db` are absent from the image.
+
+---
+
+## 🟡 P1 — Maintainability & operability
+
+### P1-1 — `POST /api/submit` blocks the request on the engine
+**Observed:** the route awaits `run_broker_form()` inline; a real form submit can take
+~30s and will time out behind a proxy. Documented trade-off in `docs/phase-6-plan.md`.
+
+**Direction:** Move long-running submits to a background job model — a job/task table
+with `pending → running → done/failed` that the submit route enqueues and the dashboard
+polls. Unlocks per-run progress and removes the timeout cliff.
+
+**Beads:**
+- [ ] `jobs` table (or reuse `submissions` status) + enqueue on submit.
+- [ ] Background worker consumes the queue; updates status.
+- [ ] `GET /api/jobs/{id}` (or extend pipeline) for polling.
+- [ ] Front-end: optimistic "queued" → poll → final status.
+- [ ] Tests for enqueue/transition/terminal states.
+
+### P1-2 — Observability is stdout logging only
+**Observed:** `logging` to stdout; `/health` returns `{status: ok}` without checking DB,
+IMAP, or scheduler; run/submission *failures* are stored but not surfaced with reasons in
+the UI.
+
+**Direction:** Structured (JSON) logging; a real readiness endpoint that checks DB +
+scheduler liveness; surface `submissions.error_message` and run failure detail in the
+dashboard. Optionally expose minimal Prometheus-style metrics.
+
+**Beads:**
+- [ ] Structured logging formatter (keep human logs in dev).
+- [ ] `/health` deep check (DB ping, scheduler alive) vs. shallow `/livez`.
+- [ ] Surface failure reasons per broker/run in the UI.
+- [ ] (Optional) `/metrics` counters for sent/confirmed/failed.
+
+### P1-3 — Config & DB paths are hardcoded
+**Observed:** `app/main.py` hardcodes `/app/config.yaml` and `/app/state.db`; tests must
+monkeypatch module globals (`main._db`) to inject state.
+
+**Direction:** Read paths from env (`CONFIG_PATH`, `DATABASE_PATH`) with the container
+defaults retained. Makes local/CI/container behavior identical and simplifies tests.
+
+**Beads:**
+- [ ] Env-driven config/db paths with current defaults.
+- [ ] Refactor lifespan to use them; update tests to set env instead of globals.
+
+### P1-4 — Supply-chain hygiene missing
+**Observed:** `.github/` has only `ci.yml`; no Dependabot/Renovate, no `pip-audit`/Trivy,
+no CODEOWNERS; `detect-secrets` runs in pre-commit but isn't enforced in CI. Dependencies
+are pinned across two `requirements*.txt` files with no hash-locked lockfile.
+
+**Direction:** Add Dependabot (pip + actions), a `pip-audit` (or `uv pip audit`) CI step,
+image scanning, CODEOWNERS, and move to a hash-locked lockfile (`uv` preferred — also
+collapses the two-file split). For a *security* tool this is table stakes.
+
+**Beads:**
+- [ ] `.github/dependabot.yml` (pip + github-actions).
+- [ ] CI: dependency audit + (optional) Trivy image scan.
+- [ ] CI: enforce secret scan.
+- [ ] CODEOWNERS.
+- [ ] Evaluate `uv` lockfile migration (separate spike).
+
+---
+
+## 🟢 P2 — Polish & longevity
+
+### P2-1 — Governance files
+**Observed:** no `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, or `CHANGELOG.md`.
+**Direction:** Add them. `LICENSE` is legally important before sharing; `SECURITY.md`
+sets a disclosure path (apt for this domain).
+**Beads:** `LICENSE`; `SECURITY.md`; `CONTRIBUTING.md`; `CHANGELOG.md` (Keep a Changelog).
+
+### P2-2 — Compose healthcheck
+**Observed:** `docker-compose.yml` has `restart: unless-stopped` but no `healthcheck`.
+**Direction:** Add a `healthcheck` hitting `/health` (or `/livez`) so Docker knows true health.
+**Beads:** compose `healthcheck`; align restart policy with it.
+
+### P2-3 — Broker data as code-with-tests
+**Observed:** `brokers.yaml` is the highest-churn, highest-risk asset; opt-out URLs rot,
+and the only safeguard is a "verify before changing" note.
+**Direction:** A periodic, network-gated job that pings opt-out URLs and flags 404s/redirects;
+turn the manual warning into an automated check (separate from the unit suite).
+**Beads:** URL-liveness checker script; scheduled (cron/CI) run; report drift.
+
+### P2-4 — End-to-end / container smoke test in CI
+**Observed:** strong unit coverage, but nothing exercises the real container; the Python
+3.10, import-path, and CI-browser bugs *only* surfaced when we actually ran Docker.
+**Direction:** A lightweight CI job that builds the image, boots it with a throwaway
+config, and curls the endpoints. Would have caught all three regressions.
+**Beads:** dockerized boot+curl smoke script; CI job (post-build); seed throwaway DB.
+
+### P2-5 — Proof-of-opt-out / audit trail
+**Observed:** the most valuable output of a privacy tool is *evidence*, which isn't
+persisted/exported today.
+**Direction:** Persist and allow export of per-broker request artifacts (timestamp, what
+was sent, confirmation link) for compliance and user assurance.
+**Beads:** artifact schema; capture on send/confirm; export endpoint/CSV.
+
+---
+
+## Suggested execution order
+
+```
+P0-3 (.dockerignore)      ── trivial, do first
+P0-2 (secrets/SecretStr)  ── unblocks safe logging + image
+P0-1 (API auth)           ── depends on config plumbing from P0-2
+        │
+P1-3 (env paths) ── small, eases everything downstream
+P1-1 (job queue) · P1-2 (observability) · P1-4 (supply chain)  ── parallelizable
+        │
+P2-* ── independent, pick up as capacity allows
+```
+
+The through-line: the *application* is well-built; the *system around it* (auth, secrets,
+supply chain, operability, real-environment testing) is thin — which is exactly the class
+of problem the first real Docker run exposed three times over.
