@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from contextlib import asynccontextmanager
 
 import aiosqlite
@@ -21,6 +22,17 @@ _config: Config | None = None
 _db: aiosqlite.Connection | None = None
 
 
+async def _supervise(coro: Awaitable[None], name: str) -> None:
+    """Run a background coroutine, logging any crash instead of leaving an
+    unretrieved task exception. Cancellation (graceful shutdown) propagates."""
+    try:
+        await coro
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Background task %r crashed", name)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[None]:  # type: ignore[name-defined]
     global _config, _db
@@ -32,8 +44,15 @@ async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[
 
     stop_event = asyncio.Event()
     tasks = [
-        asyncio.create_task(monitor_inbox(_config, _db, stop_event=stop_event)),
-        asyncio.create_task(process_confirmation_queue(_config, _db, stop_event=stop_event)),
+        asyncio.create_task(
+            _supervise(monitor_inbox(_config, _db, stop_event=stop_event), "inbox-monitor")
+        ),
+        asyncio.create_task(
+            _supervise(
+                process_confirmation_queue(_config, _db, stop_event=stop_event),
+                "confirmation-processor",
+            )
+        ),
     ]
     logger.info("Inbox monitor and confirmation processor started")
 
