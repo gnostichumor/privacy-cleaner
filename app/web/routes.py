@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 import aiosqlite
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import Config
 from app.db import (
@@ -79,8 +79,37 @@ async def dashboard() -> FileResponse:
 
 @router.get("/health")
 async def health() -> dict[str, str]:
-    """Liveness probe."""
+    """Shallow liveness probe — the process is up. No external dependencies."""
     return {"status": "ok"}
+
+
+@router.get("/readyz")
+async def readyz() -> JSONResponse:
+    """Deep readiness probe: the app can serve traffic only if the DB answers
+    and the background scheduler is running. Returns 503 (not 500) when a
+    dependency is down, so orchestrators can distinguish not-ready from crashed.
+    Left unauthenticated like /health so probes need no API key."""
+    from app.main import get_scheduler
+
+    checks: dict[str, str] = {}
+
+    try:
+        from app.main import get_db
+
+        conn = await get_db()
+        await conn.execute("SELECT 1")
+        checks["database"] = "ok"
+    except Exception:  # noqa: BLE001 — any failure means "not ready"
+        checks["database"] = "error"
+
+    scheduler = get_scheduler()
+    checks["scheduler"] = "ok" if scheduler is not None and scheduler.running else "error"
+
+    ready = all(state == "ok" for state in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not_ready", "checks": checks},
+    )
 
 
 @router.get("/api/stats", dependencies=[RequireApiKey])

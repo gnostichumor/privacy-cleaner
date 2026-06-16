@@ -8,6 +8,7 @@ from collections.abc import Awaitable
 from contextlib import asynccontextmanager
 
 import aiosqlite
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 
 from app.config import Config, get_config_path, get_database_path, load_config
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _config: Config | None = None
 _db: aiosqlite.Connection | None = None
+_scheduler: AsyncIOScheduler | None = None
 
 
 async def _supervise(coro: Awaitable[None], name: str) -> None:
@@ -36,7 +38,7 @@ async def _supervise(coro: Awaitable[None], name: str) -> None:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[None]:  # type: ignore[name-defined]
-    global _config, _db
+    global _config, _db, _scheduler
     _config = load_config(get_config_path())
     setup_logging(_config.options.log_level, _config.options.log_format)
     if not _config.options.dashboard_api_key.get_secret_value():
@@ -62,12 +64,12 @@ async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[
     ]
     logger.info("Inbox monitor and confirmation processor started")
 
-    scheduler = await start_scheduler(_config, _db)
+    _scheduler = await start_scheduler(_config, _db)
     logger.info("Monthly scheduler started")
 
     yield
     # shutdown
-    scheduler.shutdown()
+    _scheduler.shutdown()
     logger.info("Scheduler stopped")
 
     stop_event.set()
@@ -95,3 +97,11 @@ async def get_db() -> aiosqlite.Connection:
         msg = "Database not connected — application not started properly"
         raise RuntimeError(msg)
     return _db
+
+
+def get_scheduler() -> AsyncIOScheduler | None:
+    """Return the background scheduler, or None if it hasn't started yet.
+
+    Used by the /readyz probe; returns None (rather than raising) so readiness
+    can report the scheduler as not-ready instead of erroring."""
+    return _scheduler

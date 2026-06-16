@@ -21,7 +21,8 @@ make check
 make build
 make run
 make import-brokers
-curl http://localhost:8080/health
+curl http://localhost:8080/health   # shallow liveness: {"status":"ok"}
+curl http://localhost:8080/readyz   # deep readiness: DB + scheduler (503 if not ready)
 open http://localhost:8080          # dashboard: stats, pipeline, manual list, run history
 
 # Test email engine (dry run — no emails sent)
@@ -54,7 +55,7 @@ app/
 │   ├── browser_engine.py   # Playwright form automation ✅
 │   └── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
 └── web/
-    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm) ✅
+    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm) + /health, /readyz ✅
     └── static/
         └── index.html # Single-page dashboard (inline CSS+JS, no CDN) ✅
 
