@@ -185,12 +185,14 @@ and the only safeguard is a "verify before changing" note.
 turn the manual warning into an automated check (separate from the unit suite).
 **Beads:** URL-liveness checker script; scheduled (cron/CI) run; report drift.
 
-### P2-4 — End-to-end / container smoke test in CI
+### P2-4 — End-to-end / container smoke test in CI ✅
 **Observed:** strong unit coverage, but nothing exercises the real container; the Python
 3.10, import-path, and CI-browser bugs *only* surfaced when we actually ran Docker.
 **Direction:** A lightweight CI job that builds the image, boots it with a throwaway
 config, and curls the endpoints. Would have caught all three regressions.
-**Beads:** dockerized boot+curl smoke script; CI job (post-build); seed throwaway DB.
+**Beads:**
+- [x] `scripts/smoke.sh` — hermetic `docker run` with a throwaway dry-run config + empty DB; asserts /health, /readyz, broker seeding, and a full job submit→poll→done; dumps container logs on failure. `make smoke` runs it locally.
+- [x] CI `smoke` job — builds the image with buildx + gha layer cache, then runs the script (`SKIP_BUILD=1`) against the live container.
 
 ### P2-5 — Proof-of-opt-out / audit trail
 **Observed:** the most valuable output of a privacy tool is *evidence*, which isn't

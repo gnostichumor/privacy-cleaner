@@ -86,10 +86,11 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (210 tests, 83% coverage)
+make check     # lint → type-check → test
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
+make smoke     # build + boot the container; exercise /health, /readyz, job queue (dry-run)
 ```
 
 ## Configuration
