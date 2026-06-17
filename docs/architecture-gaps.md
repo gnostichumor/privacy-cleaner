@@ -118,7 +118,7 @@ polls. Unlocks per-run progress and removes the timeout cliff.
 - [x] Front-end: "Submit Now" → queued → poll → final status; pipeline badge reflects active jobs.
 - [x] Tests for enqueue/transition/terminal/dedup/requeue states.
 
-> **Scope:** dashboard-only. Routing the monthly cron (`run_orchestration`) through the same queue for a single execution path is tracked as follow-up bead `open-delete-bpi`. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
+> **Scope:** dashboard on-demand submits *and* the monthly cron now share one execution path — `run_orchestration` enqueues `run_id`-tagged jobs (bead `open-delete-bpi`, done) that the worker drains, with `reconcile_run` keeping run counts current. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
 
 ### P1-2 — Observability is stdout logging only
 **Observed:** `logging` to stdout; `/health` returns `{status: ok}` without checking DB,

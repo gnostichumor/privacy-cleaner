@@ -39,11 +39,11 @@ app/redaction.py       # redact_error() — shared PII redaction (email/phone/SS
 app/engine/email_engine.py    # SMTP sender via aiosmtplib — send_optout_email(), send_batch(), CLI ✓
 app/engine/browser_engine.py  # Playwright form automation — run_broker_form(), _execute_actions_on_page(), run_form_batch(), CLI ✓
 app/engine/inbox_monitor.py   # IMAP watcher via aioimaplib — monitor_inbox(), process_confirmation_queue(), MIME/domain helpers, CLI ✓
-app/scheduler.py       # APScheduler monthly cron — start_scheduler(), run_orchestration() (email→form→manual), run tracking ✓
+app/scheduler.py       # APScheduler monthly cron — start_scheduler(); run_orchestration() enqueues run_id-tagged jobs (drained by job_worker; reconcile_run keeps run counts), logs manual ✓
 app/engine/job_worker.py      # process_job_queue() — persistent worker draining the jobs table; dispatches to engines, re-enqueues orphaned running jobs on startup ✓
 app/web/routes.py      # APIRouter: GET / (dashboard), /health (shallow), /readyz (deep: DB+scheduler), /metrics (Prometheus, unauth), /api/{stats,pipeline,manual,runs}, POST /api/submit/{id} (enqueues, 202), GET /api/jobs/{id}, POST /api/confirm/{id} ✓
 app/web/static/index.html  # Single-page dashboard — inline CSS+vanilla JS, 4 panels, 30s auto-refresh, polls job status on submit, no CDN ✓
-migrations/            # Alembic: env.py (DATABASE_URL override) + 8458da365fd4 (initial_schema) → b1f2c3d4e5f6 (runs.error_detail) → c2d3e4f5a6b7 (jobs table) ✓
+migrations/            # Alembic: env.py (DATABASE_URL override) + 8458da365fd4 (initial_schema) → b1f2c3d4e5f6 (runs.error_detail) → c2d3e4f5a6b7 (jobs table) → d3e4f5a6b7c8 (jobs.run_id) ✓
 data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions), 5 manual ✓
 scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_path params) ✓
 scripts/check_broker_urls.py # Network-gated liveness check for opt-out URLs; pure classify() is unit-tested ✓
@@ -54,7 +54,7 @@ scripts/check_broker_urls.py # Network-gated liveness check for opt-out URLs; pu
 | Module | Key exports | Tests | Coverage |
 |--------|-------------|-------|----------|
 | `app/config.py` | `load_config(path) → Config`, `get_config_path()`, `get_database_path()`, `DEFAULT_CONFIG_PATH`, `DEFAULT_DATABASE_PATH`, `Config`, `ProfileConfig`, `EmailConfig` (incl. `imap_poll_interval_seconds`), `ScheduleConfig`, `CaptchaConfig`, `OptionsConfig`, `Address`, `KNOWN_TEMPLATES` | 21 | 97% |
-| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()` (incl. `error_detail`), `get_recent_runs()` (incl. `error_detail`), `get_stats()`, `get_metrics()` (brokers_total + submissions/jobs by status), `get_pipeline()` (incl. `last_error` + `active_job_status`), `insert_job()`, `get_job()`, `get_next_queued_job()`, `get_active_job_for_broker()`, `mark_job_running/done/failed()`, `requeue_running_jobs()`, `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 61 | 95% |
+| `app/db.py` | `init_db(conn)`, `insert_broker()`, `insert_brokers()`, `get_broker()`, `get_all_brokers()`, `get_brokers_by_method()`, `get_brokers_by_ownership_group()`, `get_eligible_brokers()` (skip logic), `insert_submission()`, `update_submission_status()`, `get_submissions_by_broker()`, `get_latest_submission()`, `insert_confirmation()`, `get_pending_confirmations()`, `mark_confirmation_processed()`, `increment_retry()`, `insert_run()`, `update_run()` (incl. `error_detail`), `get_recent_runs()` (incl. `error_detail`), `get_stats()`, `get_metrics()` (brokers_total + submissions/jobs by status), `get_pipeline()` (incl. `last_error` + `active_job_status`), `insert_job()` (incl. `run_id`), `get_job()`, `get_next_queued_job()`, `get_active_job_for_broker()`, `mark_job_running/done/failed()`, `requeue_running_jobs()`, `reconcile_run()` (derives run counts from jobs' submissions), `_serialize_actions()`, `_deserialize_actions()`, `_validate_actions()` | 69 | 95% |
 | `app/redaction.py` | `redact_error()`, `ERROR_MAX_LENGTH` — shared PII redaction + truncation | 6 | 100% |
 | `app/engine/job_worker.py` | `process_job_queue()` (persistent loop), `_run_one_job()` — dispatch to engines, mark done/failed (redacted), startup re-enqueue | 6 | 100% |
 | `app/email_templates.py` | `TEMPLATES`, `TEMPLATE_GENERIC`, `TEMPLATE_CCPA`, `TEMPLATE_CONFIRMATION_REQUIRED` | 10 | 100% |
@@ -65,7 +65,7 @@ scripts/check_broker_urls.py # Network-gated liveness check for opt-out URLs; pu
 | `app/web/routes.py` | `router` (APIRouter), `GET /` (dashboard), `GET /health` (shallow liveness), `GET /readyz` (deep readiness: DB ping + scheduler.running, 503 when not ready), `GET /metrics` (Prometheus text exposition, unauthenticated like /health), `GET /api/{stats,pipeline,manual,runs}`, `POST /api/submit/{id}` (enqueues job, 202 + dedup), `GET /api/jobs/{id}`, `POST /api/confirm/{id}`, `_render_metrics()` (pure helper), `get_db_conn()` + `get_app_config()` deps | 21 | 87% |
 | `app/web/static/index.html` | Single-page dashboard (4 panels, inline CSS+vanilla JS, 30s auto-refresh, no CDN) | served via `GET /` | — |
 | `scripts/import_brokers.py` | `main(yaml_path, db_path)` — parameterized for testing | 4 | — |
-| `migrations/` | `8458da365fd4_initial_schema` (all DDL) → `b1f2c3d4e5f6_add_runs_error_detail` → `c2d3e4f5a6b7_add_jobs_table` | 5 | — |
+| `migrations/` | `8458da365fd4_initial_schema` (all DDL) → `b1f2c3d4e5f6_add_runs_error_detail` → `c2d3e4f5a6b7_add_jobs_table` → `d3e4f5a6b7c8_add_jobs_run_id` | 6 | — |
 
 *`tests/test_health.py` smoke tests cover all importable modules (5 tests); stubs have `async def` with `*args, **kwargs` → `None`.
 
