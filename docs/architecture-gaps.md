@@ -172,10 +172,11 @@ collapses the two-file split). For a *security* tool this is table stakes.
 sets a disclosure path (apt for this domain).
 **Beads:** `LICENSE`; `SECURITY.md`; `CONTRIBUTING.md`; `CHANGELOG.md` (Keep a Changelog).
 
-### P2-2 — Compose healthcheck
+### P2-2 — Compose healthcheck ✅
 **Observed:** `docker-compose.yml` has `restart: unless-stopped` but no `healthcheck`.
 **Direction:** Add a `healthcheck` hitting `/health` (or `/livez`) so Docker knows true health.
-**Beads:** compose `healthcheck`; align restart policy with it.
+**Beads:**
+- [x] compose `healthcheck` (`curl -fsS /readyz`, 30s interval, 15s start_period); kept `restart: unless-stopped`. Targets the deep `/readyz` probe so Docker only reports healthy when DB + scheduler are up. Live-verified: container reaches `healthy`.
 
 ### P2-3 — Broker data as code-with-tests
 **Observed:** `brokers.yaml` is the highest-churn, highest-risk asset; opt-out URLs rot,
