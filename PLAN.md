@@ -1,3 +1,5 @@
+> **Status: historical.** This plan is superseded — see AGENTS.md and docs/architecture-gaps.md for the current state of the application.
+
 # privacy-cleaner — Implementation Plan
 
 ## Phase 1 — Foundation

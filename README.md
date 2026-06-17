@@ -45,7 +45,7 @@ Single Docker container (FastAPI + aiosqlite + Playwright). Async throughout, ra
 ```
 app/
 ├── config.py          # Pydantic v2 models, load_config()
-├── db.py              # DDL + 20 CRUD functions + action serialization & schema validation (aiosqlite)
+├── db.py              # DDL + full CRUD over 5 tables + jobs queue, metrics/audit/reconcile + action serialization & schema validation (aiosqlite)
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
 ├── logging_config.py  # Text or JSON stdout logging (log_format: text|json)
@@ -66,19 +66,29 @@ data/
 └── brokers.yaml       # 30 brokers: 10 email, 15 form, 5 manual
 
 scripts/
-└── import_brokers.py  # Seed DB from brokers.yaml
+├── import_brokers.py    # Seed DB from brokers.yaml
+└── check_broker_urls.py # Network-gated opt-out URL liveness check (pure classify() is unit-tested)
 
-tests/
-├── test_config.py          # 16 tests
-├── test_db.py              # 40 tests (including action serialization & schema validation)
-├── test_main.py            # 5 tests
-├── test_migrations.py      # 3 tests
+migrations/             # Alembic chain: 8458da365fd4 → b1f2c3d4e5f6 (runs.error_detail)
+                        #   → c2d3e4f5a6b7 (jobs table) → d3e4f5a6b7c8 (jobs.run_id)
+
+tests/                  # 335 tests, ~88% coverage
+├── test_config.py          # 28 tests
+├── test_db.py              # 67 tests (including jobs queue + action serialization & schema validation)
+├── test_main.py            # 15 tests
+├── test_migrations.py      # 6 tests
 ├── test_import_brokers.py  # 4 tests
 ├── test_broker_actions.py  # 12 tests
-├── test_email_engine.py    # 16 tests
+├── test_email_engine.py    # 17 tests
 ├── test_email_templates.py # 10 tests
 ├── test_browser_engine.py  # 42 tests
-├── test_inbox_monitor.py   # 51 tests
+├── test_inbox_monitor.py   # 70 tests
+├── test_job_worker.py      # 7 tests
+├── test_scheduler.py       # 8 tests
+├── test_routes.py          # 24 tests
+├── test_redaction.py       # 6 tests
+├── test_logging_config.py  # 5 tests
+├── test_check_broker_urls.py # 9 tests
 ├── test_health.py          # 5 smoke tests
 └── fixtures/               # FakeSMTP, FakeIMAP, browser helpers
 ```
