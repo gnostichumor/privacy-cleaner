@@ -18,10 +18,11 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 | `make run` | docker compose up -d |
 | `make down` | docker compose down |
 | `make import-brokers` | seed DB from brokers.yaml via container |
+| `make smoke` | build + boot the container and exercise /health, /readyz, and the job queue (dry-run) via `scripts/smoke.sh` |
 | `make clean` | remove __pycache__, *.pyc, state.db |
 
 - `make lint` does NOT type-check. Use `make check` for the full gate.
-- CI (`.github/workflows/ci.yml`) has two jobs: `check` (lint + format + mypy + pytest) and `security` (`pip-audit` on both requirements files, `detect-secrets-hook` enforcing `.secrets.baseline`, and a Trivy filesystem scan failing on CRITICAL/HIGH). Dependabot (`.github/dependabot.yml`) watches pip + github-actions + docker; CODEOWNERS gates review.
+- CI (`.github/workflows/ci.yml`) has three jobs: `check` (lint + format + mypy + pytest), `security` (`pip-audit` on both requirements files, `detect-secrets-hook` enforcing `.secrets.baseline`, and a Trivy filesystem scan failing on CRITICAL/HIGH), and `smoke` (builds the image with buildx layer caching, then runs `scripts/smoke.sh` against the live container). Dependabot (`.github/dependabot.yml`) watches pip + github-actions + docker; CODEOWNERS gates review.
 - Non-root user in Dockerfile: the Noble base image's built-in `pwuser` (UID 1001) — do not change.
 - Prod Python 3.12 (Docker, Noble base image); dev venv 3.12. Code targets 3.12 (uses `datetime.UTC`, 3.11+), so the base image MUST ship ≥3.12.
 - `scripts/` `tests/` `migrations/versions/` have per-file ruff lint ignores; see `pyproject.toml`.

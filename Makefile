@@ -1,6 +1,6 @@
 PY := .venv/bin/python
 
-.PHONY: lint type-check test check build run down import-brokers clean
+.PHONY: lint type-check test check build run down import-brokers smoke clean
 
 lint:
 	$(PY) -m ruff check .
@@ -29,6 +29,9 @@ down:
 
 import-brokers:
 	docker compose run --rm app python -m scripts.import_brokers
+
+smoke:
+	bash scripts/smoke.sh
 
 shell:
 	docker compose run --rm app bash
