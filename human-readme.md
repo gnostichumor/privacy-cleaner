@@ -194,7 +194,7 @@ So for the large majority of brokers, **there is nothing for you to do** — jus
 
 ## 2.5 Getting your proof of opt-out
 
-Click **"Export audit CSV"** in the Run history panel. You'll get a spreadsheet listing each broker, what was done, when, the status, and any confirmation link captured — useful for your records or a compliance request.
+Click **"Export audit CSV"** in the Run history panel. You'll get a spreadsheet listing each broker, what was done, when, the status, any confirmation link captured, and the **exact content that was sent** (the email body or the form fields submitted) — useful for your records or a compliance request.
 
 ## 2.6 Reading the statuses (quick glossary)
 

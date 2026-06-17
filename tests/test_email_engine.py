@@ -113,6 +113,21 @@ class TestSendOptoutEmail:
         assert latest is not None
         assert latest["status"] == "sent"
 
+    async def test_success_records_sent_content(self, db: aiosqlite.Connection) -> None:
+        broker = _email_broker("Acxiom", "optout@acxiom.com")
+        broker["id"] = await insert_broker(db, broker)
+        fake = FakeSMTP()
+
+        with patch("app.engine.email_engine.aiosmtplib.SMTP", return_value=fake):
+            await send_optout_email(broker, PROFILE, SMTP_CONFIG, db=db)
+
+        latest = await get_latest_submission(db, broker["id"])  # type: ignore[arg-type]
+        assert latest is not None
+        content = latest["sent_content"] or ""
+        assert "Subject:" in content
+        assert "Acxiom" in content  # broker name appears in subject/body
+        assert PROFILE.first_name in content  # rendered template includes the profile
+
     async def test_smtp_connect_failure_records_failed(self, db: aiosqlite.Connection) -> None:
         broker = _email_broker("Acxiom", "optout@acxiom.com")
         broker["id"] = await insert_broker(db, broker)

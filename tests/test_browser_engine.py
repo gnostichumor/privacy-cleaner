@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import aiosqlite
 import pytest
+from pydantic import SecretStr
 
 from app.config import Address, CaptchaConfig, Config, EmailConfig, OptionsConfig, ProfileConfig
 from app.db import get_latest_submission, init_db, insert_broker
@@ -48,7 +49,7 @@ DRY_RUN_CONFIG = Config(
 CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    captcha=CaptchaConfig(api_key="test-api-key"),
+    captcha=CaptchaConfig(api_key=SecretStr("test-api-key")),
     options=OptionsConfig(validate_urls=False),
 )
 
@@ -61,7 +62,7 @@ SCREENSHOT_CONFIG = Config(
 NO_CAPTCHA_CONFIG = Config(
     profile=PROFILE,
     email=EmailConfig(smtp_host="localhost", smtp_port=587),
-    captcha=CaptchaConfig(api_key=""),
+    captcha=CaptchaConfig(api_key=SecretStr("")),
     options=OptionsConfig(validate_urls=False),
 )
 
@@ -280,6 +281,38 @@ class TestRunBrokerFormViaPage:
                 latest = await get_latest_submission(db, broker["id"])
                 assert latest is not None
                 assert latest["status"] == "submitted"
+            finally:
+                await browser.close()
+
+    @requires_playwright
+    async def test_records_sent_content(self, db: aiosqlite.Connection) -> None:
+        actions = [
+            {"type": "fill", "selector": "input[name='email']", "value": "{{email}}"},
+            {"type": "click", "selector": "button[type='submit']"},
+        ]
+        broker = _form_broker("SCForm", opt_out_url="https://test.example/optout", actions=actions)
+        broker["id"] = await insert_broker(db, broker)
+
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://test.example/optout",
+                    lambda route: route.fulfill(
+                        status=200, content_type="text/html", body=_OPT_OUT_FORM_HTML
+                    ),
+                )
+                await run_broker_form(
+                    broker, PROFILE, CONFIG, db=db, page=page, screenshot_dir=tempfile.mkdtemp()
+                )
+                latest = await get_latest_submission(db, broker["id"])
+                assert latest is not None
+                content = latest["sent_content"] or ""
+                assert "input[name='email']" in content
+                assert PROFILE.email in content  # the resolved value was captured
             finally:
                 await browser.close()
 

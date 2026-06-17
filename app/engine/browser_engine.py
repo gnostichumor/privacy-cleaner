@@ -451,6 +451,7 @@ async def _execute_actions_on_page(
             return _failed_result(broker_id, broker_name, error_msg)
 
     # Action dispatcher
+    filled: list[str] = []  # evidence: resolved field values submitted (sent_content)
     for i, action in enumerate(actions):
         action_type = action["type"]
         selector = str(action.get("selector", ""))
@@ -464,6 +465,7 @@ async def _execute_actions_on_page(
             elif action_type == "fill":
                 resolved = _resolve_template(value, profile, extracted)
                 await page.fill(selector, resolved)
+                filled.append(f"{selector} = {resolved}")
             elif action_type == "click":
                 await page.click(selector)
             elif action_type == "wait":
@@ -473,6 +475,7 @@ async def _execute_actions_on_page(
                     await page.wait_for_timeout(int(value))
             elif action_type == "select_option":
                 await page.select_option(selector, value)
+                filled.append(f"{selector} = {value}")
             elif action_type == "screenshot":
                 path = _build_screenshot_path(
                     screenshot_dir,
@@ -519,7 +522,12 @@ async def _execute_actions_on_page(
     if db is not None and broker_id is not None:
         await insert_submission(
             db,
-            {"broker_id": broker_id, "status": status},
+            {
+                "broker_id": broker_id,
+                "status": status,
+                # Evidence: the resolved field values submitted (the user's own data).
+                "sent_content": "\n".join(filled) or None,
+            },
         )
     logger.info("%s: form submitted successfully", broker_name)
     return {

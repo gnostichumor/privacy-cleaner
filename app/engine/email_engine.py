@@ -89,6 +89,9 @@ async def send_optout_email(
                     {
                         "broker_id": broker_id,
                         "status": "sent",
+                        # Evidence: the literal message sent (the user's own data —
+                        # this IS the proof; stored locally + auth-gated).
+                        "sent_content": f"Subject: {subject}\n\n{body}",
                     },
                 )
 

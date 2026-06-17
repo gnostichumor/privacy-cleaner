@@ -205,7 +205,7 @@ persisted/exported today.
 was sent, confirmation link) for compliance and user assurance.
 **Beads:**
 - [x] `get_audit_records()` joins brokers + submissions + confirmation links into per-submission evidence; `GET /api/audit` (JSON) + `GET /api/audit.csv` (download); dashboard "Export audit CSV" button.
-- [ ] Capture the *literal content sent* (rendered email body / form-field summary) at send time — follow-up bead `open-delete-iu7` (export covers timestamps/status/confirmation links today; the exact payload is not yet persisted).
+- [x] Capture the *literal content sent* — `submissions.sent_content` (migration `e4f5a6b7c8d9`) stores the rendered email body (email engine) and the resolved form-field summary (browser engine); surfaced in `/api/audit` + the CSV. (bead `open-delete-iu7`, done.)
 
 ---
 
