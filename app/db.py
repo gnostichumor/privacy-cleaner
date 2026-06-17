@@ -615,9 +615,7 @@ async def get_metrics(conn: aiosqlite.Connection) -> dict[str, Any]:
     row = await cursor.fetchone()
     brokers_total = int(tuple(row)[0]) if row else 0
 
-    cursor = await conn.execute(
-        "SELECT status, COUNT(*) FROM submissions GROUP BY status"
-    )
+    cursor = await conn.execute("SELECT status, COUNT(*) FROM submissions GROUP BY status")
     submissions_by_status = {str(r[0]): int(r[1]) for r in await cursor.fetchall()}
 
     cursor = await conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")

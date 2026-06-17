@@ -756,6 +756,7 @@ async def test_get_pipeline_active_job_status_null_when_none(db: aiosqlite.Conne
     row = (await get_pipeline(db))[0]
     assert row["active_job_status"] is None
 
+
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
