@@ -160,7 +160,7 @@ collapses the two-file split). For a *security* tool this is table stakes.
 - [x] CI: dependency audit (`pip-audit` on runtime + dev) + Trivy filesystem scan. Trivy *image* scan deferred to the P2-4 container job (avoids building the heavy Playwright image twice).
 - [x] CI: enforce secret scan (`detect-secrets-hook` against `.secrets.baseline`).
 - [x] CODEOWNERS.
-- [ ] Evaluate `uv` lockfile migration (separate spike — tracked as follow-up bead `open-delete-uxq`).
+- [x] Evaluate `uv` lockfile migration (spike `open-delete-uxq`) — **evaluated, deferred.** High-churn (reworks Dockerfile + CI + Makefile + CONTRIBUTING) for marginal benefit; the pinning/audit need is already met by exact-pinned `requirements*.txt` + Dependabot + `pip-audit` + Trivy. Revisit only if hash-verified installs become a specific requirement.
 
 ---
 
