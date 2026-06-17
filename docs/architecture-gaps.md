@@ -198,12 +198,14 @@ config, and curls the endpoints. Would have caught all three regressions.
 - [x] `scripts/smoke.sh` — hermetic `docker run` with a throwaway dry-run config + empty DB; asserts /health, /readyz, broker seeding, and a full job submit→poll→done; dumps container logs on failure. `make smoke` runs it locally.
 - [x] CI `smoke` job — builds the image with buildx + gha layer cache, then runs the script (`SKIP_BUILD=1`) against the live container.
 
-### P2-5 — Proof-of-opt-out / audit trail
+### P2-5 — Proof-of-opt-out / audit trail ✅
 **Observed:** the most valuable output of a privacy tool is *evidence*, which isn't
 persisted/exported today.
 **Direction:** Persist and allow export of per-broker request artifacts (timestamp, what
 was sent, confirmation link) for compliance and user assurance.
-**Beads:** artifact schema; capture on send/confirm; export endpoint/CSV.
+**Beads:**
+- [x] `get_audit_records()` joins brokers + submissions + confirmation links into per-submission evidence; `GET /api/audit` (JSON) + `GET /api/audit.csv` (download); dashboard "Export audit CSV" button.
+- [ ] Capture the *literal content sent* (rendered email body / form-field summary) at send time — follow-up bead `open-delete-audit-content` (export covers timestamps/status/confirmation links today; the exact payload is not yet persisted).
 
 ---
 
