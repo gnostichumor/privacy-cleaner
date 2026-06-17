@@ -1,3 +1,5 @@
+> **Status: historical.** This plan is superseded — see AGENTS.md and docs/architecture-gaps.md for the current state of the application.
+
 # Phase 6: Web Dashboard
 
 Source of truth: `IMPLEMENTATION_PLAN.md` (Beads 6.1–6.3) and `PLAN.md` (Phase 6).
