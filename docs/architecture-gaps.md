@@ -133,7 +133,7 @@ dashboard. Optionally expose minimal Prometheus-style metrics.
 - [x] Structured logging formatter (`JsonFormatter`; `log_format: text|json`, default text). `setup_logging()` now wired into the lifespan (previously defined but never called).
 - [x] Deep readiness check at `/readyz` (DB `SELECT 1` + `scheduler.running`, 503 when not ready); `/health` stays shallow (liveness). Scheduler exposed via `main.get_scheduler()`. P2-2 compose healthcheck should target `/readyz`.
 - [x] Surface failure reasons per broker (`submissions.error_message` via `get_pipeline().last_error`) *and* per run (`runs.error_detail`, added by migration `b1f2c3d4e5f6`); dashboard shows them as a tooltip + inline note. Email-engine error path now redacted via shared `app.redaction.redact_error`.
-- [ ] (Deferred → bead `open-delete-jjo`) `/metrics` counters for sent/confirmed/failed.
+- [x] `/metrics` counters (brokers/submissions/jobs by status), Prometheus text exposition, unauthenticated like `/health`.
 
 ### P1-3 — Config & DB paths are hardcoded
 **Observed:** `app/main.py` hardcodes `/app/config.yaml` and `/app/state.db`; tests must
