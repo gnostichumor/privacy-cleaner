@@ -12,6 +12,7 @@ from app.db import (
     _validate_actions,
     get_active_job_for_broker,
     get_all_brokers,
+    get_audit_records,
     get_broker,
     get_brokers_by_method,
     get_brokers_by_ownership_group,
@@ -37,6 +38,7 @@ from app.db import (
     mark_job_done,
     mark_job_failed,
     mark_job_running,
+    reconcile_run,
     requeue_running_jobs,
     update_run,
     update_submission_status,
@@ -786,3 +788,103 @@ async def test_get_metrics_counts(db: aiosqlite.Connection) -> None:
     assert metrics["brokers_total"] == 2
     assert metrics["submissions_by_status"] == {"sent": 2, "failed": 1}
     assert metrics["jobs_by_status"] == {"queued": 2}
+
+
+@pytest.mark.asyncio
+async def test_insert_job_with_run_id(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 1})
+    bid = await _insert_sample_broker(db, name="RJ", method="email")
+    job_id = await insert_job(db, bid, "email", run_id=rid)
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["run_id"] == rid
+
+
+@pytest.mark.asyncio
+async def test_insert_job_defaults_run_id_none(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="RJ2", method="form")
+    job_id = await insert_job(db, bid, "form")
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["run_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_reconcile_run_counts_and_completion(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 3})
+    b1 = await _insert_sample_broker(db, name="rr1", method="email")
+    b2 = await _insert_sample_broker(db, name="rr2", method="form")
+    b3 = await _insert_sample_broker(db, name="rr3", method="form")
+
+    s1 = await insert_submission(db, {"broker_id": b1, "status": "sent"})
+    j1 = await insert_job(db, b1, "email", run_id=rid)
+    await mark_job_done(db, j1, submission_id=s1)
+
+    s2 = await insert_submission(db, {"broker_id": b2, "status": "skipped"})
+    j2 = await insert_job(db, b2, "form", run_id=rid)
+    await mark_job_done(db, j2, submission_id=s2)
+
+    j3 = await insert_job(db, b3, "form", run_id=rid)
+    await mark_job_failed(db, j3, "boom")
+
+    j4 = await insert_job(db, b1, "email", run_id=rid)  # still queued
+
+    await reconcile_run(db, rid)
+    run = (await get_recent_runs(db, limit=1))[0]
+    assert run["sent_count"] == 1
+    assert run["skipped_count"] == 1
+    assert run["failed_count"] == 1
+    assert run["status"] == "running"  # j4 still pending
+
+    await mark_job_done(db, j4, submission_id=None)
+    await reconcile_run(db, rid)
+    run = (await get_recent_runs(db, limit=1))[0]
+    assert run["status"] == "completed"
+    assert run["completed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_reconcile_run_does_not_resurrect_failed_run(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 0})
+    await update_run(db, rid, {"status": "failed", "error_detail": "setup boom"})
+    await reconcile_run(db, rid)  # no jobs → would otherwise complete
+    run = (await get_recent_runs(db, limit=1))[0]
+    assert run["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_get_audit_records_joins_evidence(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(
+        db, name="AuditCo", method="email", opt_out_url="https://a.test/optout"
+    )
+    sid = await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "sent",
+            "submitted_at": "2026-06-01T00:00:00",
+        },
+    )
+    await insert_confirmation(
+        db,
+        {
+            "submission_id": sid,
+            "broker_domain": "a.test",
+            "confirmation_link": "https://a.test/confirm?t=abc",
+        },
+    )
+
+    records = await get_audit_records(db)
+    assert len(records) == 1
+    rec = records[0]
+    assert rec["broker_name"] == "AuditCo"
+    assert rec["method"] == "email"
+    assert rec["status"] == "sent"
+    assert rec["submitted_at"] == "2026-06-01T00:00:00"
+    assert rec["confirmation_link"] == "https://a.test/confirm?t=abc"
+    assert rec["opt_out_url"] == "https://a.test/optout"
+
+
+@pytest.mark.asyncio
+async def test_get_audit_records_empty(db: aiosqlite.Connection) -> None:
+    assert await get_audit_records(db) == []

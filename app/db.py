@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 import aiosqlite
@@ -93,7 +94,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     started_at TEXT,
     finished_at TEXT,
     error_detail TEXT,
-    submission_id INTEGER REFERENCES submissions(id)
+    submission_id INTEGER REFERENCES submissions(id),
+    run_id INTEGER REFERENCES runs(id)
 );
 """
 
@@ -664,13 +666,43 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     ]
 
 
+async def get_audit_records(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
+    """Per-submission opt-out evidence for the audit trail / export (P2-5).
+
+    One row per submission, joined to its broker and (if any) the confirmation
+    link captured by the inbox monitor. Newest first.
+    """
+    cursor = await conn.execute(
+        """SELECT b.name, b.method, b.opt_out_url,
+                  s.status, s.submitted_at, s.confirmed_at, s.error_message, s.run_id,
+                  c.confirmation_link
+           FROM submissions s
+           JOIN brokers b ON b.id = s.broker_id
+           LEFT JOIN confirmation_queue c ON c.submission_id = s.id
+           ORDER BY s.submitted_at DESC, s.id DESC"""
+    )
+    rows = await cursor.fetchall()
+    keys = [
+        "broker_name",
+        "method",
+        "opt_out_url",
+        "status",
+        "submitted_at",
+        "confirmed_at",
+        "error_message",
+        "run_id",
+        "confirmation_link",
+    ]
+    return [dict(zip(keys, r)) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # Jobs (background queue — P1-1)
 # ---------------------------------------------------------------------------
 
 _JOB_COLUMNS = (
     "id, broker_id, method, status, created_at, "
-    "started_at, finished_at, error_detail, submission_id"
+    "started_at, finished_at, error_detail, submission_id, run_id"
 )
 _JOB_KEYS = [
     "id",
@@ -682,6 +714,7 @@ _JOB_KEYS = [
     "finished_at",
     "error_detail",
     "submission_id",
+    "run_id",
 ]
 
 
@@ -689,11 +722,14 @@ def _job_from_row(row: Any) -> dict[str, Any]:
     return dict(zip(_JOB_KEYS, row))
 
 
-async def insert_job(conn: aiosqlite.Connection, broker_id: int, method: str) -> int:
-    """Enqueue a job for a broker. Returns the new job id."""
+async def insert_job(
+    conn: aiosqlite.Connection, broker_id: int, method: str, *, run_id: int | None = None
+) -> int:
+    """Enqueue a job for a broker. ``run_id`` links it to a scheduled run
+    (None for on-demand dashboard submits). Returns the new job id."""
     cursor = await conn.execute(
-        "INSERT INTO jobs (broker_id, method, status) VALUES (?, ?, 'queued')",
-        (broker_id, method),
+        "INSERT INTO jobs (broker_id, method, status, run_id) VALUES (?, ?, 'queued', ?)",
+        (broker_id, method, run_id),
     )
     await conn.commit()
     return int(cursor.lastrowid or 0)
@@ -769,3 +805,39 @@ async def requeue_running_jobs(conn: aiosqlite.Connection) -> int:
     )
     await conn.commit()
     return int(cursor.rowcount)
+
+
+async def reconcile_run(conn: aiosqlite.Connection, run_id: int) -> None:
+    """Recompute a run's aggregate counts from its jobs' linked submissions and
+    mark it completed once no jobs remain queued/running.
+
+    Counts: sent = submissions sent/submitted, skipped = submissions skipped,
+    failed = jobs in 'failed' state. A run already marked 'failed' (orchestration
+    setup error) is never resurrected to 'completed'.
+    """
+    cursor = await conn.execute(
+        """SELECT
+             SUM(CASE WHEN s.status IN ('sent','submitted') THEN 1 ELSE 0 END),
+             SUM(CASE WHEN s.status = 'skipped' THEN 1 ELSE 0 END),
+             SUM(CASE WHEN j.status = 'failed' THEN 1 ELSE 0 END),
+             SUM(CASE WHEN j.status IN ('queued','running') THEN 1 ELSE 0 END)
+           FROM jobs j
+           LEFT JOIN submissions s ON s.id = j.submission_id
+           WHERE j.run_id = ?""",
+        (run_id,),
+    )
+    row = await cursor.fetchone()
+    sent, skipped, failed, pending = (int(x or 0) for x in (tuple(row) if row else (0, 0, 0, 0)))
+
+    updates: dict[str, Any] = {
+        "sent_count": sent,
+        "skipped_count": skipped,
+        "failed_count": failed,
+    }
+    if pending == 0:
+        cur = await conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,))
+        current = await cur.fetchone()
+        if current and tuple(current)[0] != "failed":
+            updates["status"] = "completed"
+            updates["completed_at"] = datetime.now(UTC).isoformat()
+    await update_run(conn, run_id, updates)

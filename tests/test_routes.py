@@ -364,3 +364,47 @@ async def test_metrics_open_without_key_when_configured(
 
     # /metrics stays open for scrapers even when an API key is configured.
     assert (await client.get("/metrics")).status_code == 200
+
+
+async def test_audit_json(client_db: tuple[AsyncClient, aiosqlite.Connection]) -> None:
+    client, conn = client_db
+    bid = await insert_broker(
+        conn, {"name": "AC", "method": "email", "opt_out_url": "https://a.test/o"}
+    )
+    await insert_submission(
+        conn, {"broker_id": bid, "status": "sent", "submitted_at": "2026-06-01T00:00:00"}
+    )
+    resp = await client.get("/api/audit")
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert rows[0]["broker_name"] == "AC"
+    assert rows[0]["status"] == "sent"
+    assert rows[0]["opt_out_url"] == "https://a.test/o"
+
+
+async def test_audit_csv(client_db: tuple[AsyncClient, aiosqlite.Connection]) -> None:
+    client, conn = client_db
+    bid = await insert_broker(conn, {"name": "AC", "method": "email"})
+    await insert_submission(conn, {"broker_id": bid, "status": "sent"})
+    resp = await client.get("/api/audit.csv")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "attachment" in resp.headers.get("content-disposition", "")
+    body = resp.text
+    assert "broker_name" in body.splitlines()[0]  # header row
+    assert "AC" in body
+
+
+async def test_audit_requires_key_when_configured(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    from pydantic import SecretStr
+
+    client, conn = client_db
+    main_mod._config.options.dashboard_api_key = SecretStr("s3cret")  # type: ignore[union-attr]
+    bid = await insert_broker(conn, {"name": "AC", "method": "email"})
+    await insert_submission(conn, {"broker_id": bid, "status": "sent"})
+
+    assert (await client.get("/api/audit")).status_code == 401
+    assert (await client.get("/api/audit.csv")).status_code == 401
+    assert (await client.get("/api/audit", headers={"X-API-Key": "s3cret"})).status_code == 200

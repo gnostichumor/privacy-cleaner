@@ -10,7 +10,7 @@ import aiosqlite
 import pytest
 
 from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
-from app.db import get_job, init_db, insert_broker, insert_job
+from app.db import get_job, get_recent_runs, init_db, insert_broker, insert_job, insert_run
 from app.engine.job_worker import _run_one_job, process_job_queue
 
 
@@ -150,3 +150,21 @@ async def test_process_job_queue_requeues_running_on_start(db: aiosqlite.Connect
         await _wait_for_status(db, job_id, "done")  # requeued then processed
         stop.set()
         await task
+
+
+async def test_run_one_job_reconciles_run_when_run_id(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 1})
+    bid = await insert_broker(db, {"name": "RC", "method": "email", "email": "x@e.com"})
+    job_id = await insert_job(db, bid, "email", run_id=rid)
+    job = await get_job(db, job_id)
+    assert job is not None
+
+    async def _fake_send(*a: object, **k: object) -> dict[str, object]:
+        return {"broker_id": bid, "broker_name": "RC", "status": "sent"}
+
+    with patch("app.engine.email_engine.send_optout_email", new=AsyncMock(side_effect=_fake_send)):
+        await _run_one_job(_config(), db, job)
+
+    # The job is the run's only job and it finished -> run reconciled to completed.
+    run = (await get_recent_runs(db, limit=1))[0]
+    assert run["status"] == "completed"

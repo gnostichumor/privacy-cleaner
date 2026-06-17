@@ -61,23 +61,27 @@ async def start_scheduler(config: Config, db: aiosqlite.Connection) -> AsyncIOSc
 
 
 async def run_orchestration(config: Config, db: aiosqlite.Connection) -> dict[str, Any]:
-    """Run the full monthly orchestration pipeline: email → form → manual.
+    """Enqueue the monthly opt-out batch as background jobs.
 
-    Execution order and skip logic:
-
-    1. **Email**: calls ``send_batch()`` (eligibility via ``get_eligible_brokers``).
-    2. **Form**: calls ``run_form_batch()`` (PeopleConnect dedup handled internally).
-    3. **Manual**: queries ``get_brokers_by_method("manual")`` and logs each.
-
-    Each stage logs a summary.  Errors in one stage do not prevent
-    subsequent stages from running.
-
-    Returns a summary dict: ``{"email": {...}, "form": {...}, "manual": [...]}``.
+    Eligible email and form brokers (skip logic via ``get_eligible_brokers``,
+    capped at ``schedule.batch_size`` per method) are enqueued as ``jobs`` tagged
+    with this run's id. The persistent job worker drains them and
+    :func:`app.db.reconcile_run` keeps the run's counts current and marks it
+    completed — the same execution path the dashboard's on-demand submits use.
+    Manual brokers are logged (they require human action).
     """
-    from app.db import get_all_brokers, get_brokers_by_method, insert_run, update_run
+    from app.db import (
+        get_all_brokers,
+        get_brokers_by_method,
+        get_eligible_brokers,
+        insert_job,
+        insert_run,
+        reconcile_run,
+        update_run,
+    )
 
-    # --- Run tracking (Bead 5.3) --------------------------------------------
     total_brokers = await get_all_brokers(db)
+    manual_brokers = await get_brokers_by_method(db, "manual")
     run_id = await insert_run(
         db,
         {
@@ -86,82 +90,43 @@ async def run_orchestration(config: Config, db: aiosqlite.Connection) -> dict[st
             "confirmed_count": 0,
             "failed_count": 0,
             "skipped_count": 0,
-            "manual_count": 0,
+            "manual_count": len(manual_brokers),
             "status": "running",
         },
     )
 
-    email_results: list[dict[str, Any]] = []
-    form_results: list[dict[str, Any]] = []
-    manual_brokers: list[dict[str, Any]] = []
-
+    email_eligible: list[dict[str, Any]] = []
+    form_eligible: list[dict[str, Any]] = []
+    enqueued = 0
     try:
-        # --- Stage 1: Email brokers -----------------------------------------
-        logger.info("--- Email stage starting ---")
-        try:
-            from app.engine.email_engine import send_batch
+        batch_size = config.schedule.batch_size
+        re_list_after = config.schedule.re_lists_after_days
+        email_eligible = (await get_eligible_brokers(db, "email", re_list_after))[:batch_size]
+        form_eligible = (await get_eligible_brokers(db, "form", re_list_after))[:batch_size]
 
-            email_results = await send_batch(config, db)
-        except Exception:
-            logger.exception("Email stage failed")
-            email_results = []
+        for broker in email_eligible:
+            await insert_job(db, broker["id"], "email", run_id=run_id)
+            enqueued += 1
+        for broker in form_eligible:
+            await insert_job(db, broker["id"], "form", run_id=run_id)
+            enqueued += 1
 
-        email_sent = sum(1 for r in email_results if r.get("status") == "sent")
-        email_failed = sum(1 for r in email_results if r.get("status") == "failed")
-        email_skipped = len(email_results) - email_sent - email_failed
-        logger.info(
-            "Email stage complete: %d sent, %d failed, %d skipped",
-            email_sent,
-            email_failed,
-            email_skipped,
-        )
-
-        # --- Stage 2: Form brokers ------------------------------------------
-        logger.info("--- Form stage starting ---")
-        try:
-            from app.engine.browser_engine import run_form_batch
-
-            form_results = await run_form_batch(config, db)
-        except Exception:
-            logger.exception("Form stage failed")
-            form_results = []
-
-        form_submitted = sum(1 for r in form_results if r.get("status") == "submitted")
-        form_failed = sum(1 for r in form_results if r.get("status") == "failed")
-        form_skipped = len(form_results) - form_submitted - form_failed
-        logger.info(
-            "Form stage complete: %d submitted, %d failed, %d skipped",
-            form_submitted,
-            form_failed,
-            form_skipped,
-        )
-
-        # --- Stage 3: Manual brokers ----------------------------------------
-        logger.info("--- Manual stage starting ---")
-        manual_brokers = await get_brokers_by_method(db, "manual")
         manual_names = [
             f"{b.get('name', 'unknown')} ({b.get('opt_out_url', 'no url')})" for b in manual_brokers
         ]
         logger.info(
-            "Manual stage: %d brokers require manual opt-out: %s",
+            "Enqueued %d job(s) for run %d (%d email, %d form); %d manual broker(s): %s",
+            enqueued,
+            run_id,
+            len(email_eligible),
+            len(form_eligible),
             len(manual_brokers),
             ", ".join(manual_names) if manual_names else "none",
         )
 
-        # --- Update run as completed ----------------------------------------
-        await update_run(
-            db,
-            run_id,
-            {
-                "completed_at": datetime.now(UTC).isoformat(),
-                "sent_count": email_sent,
-                "confirmed_count": 0,
-                "failed_count": email_failed + form_failed,
-                "skipped_count": email_skipped + form_skipped,
-                "manual_count": len(manual_brokers),
-                "status": "completed",
-            },
-        )
+        if enqueued == 0:
+            # Nothing for the worker to drain — settle the run immediately.
+            await reconcile_run(db, run_id)
 
     except Exception as exc:
         logger.exception("Orchestration failed")
@@ -177,18 +142,10 @@ async def run_orchestration(config: Config, db: aiosqlite.Connection) -> dict[st
         raise
 
     return {
-        "email": {
-            "sent": email_sent,
-            "failed": email_failed,
-            "skipped": email_skipped,
-            "total": len(email_results),
-        },
-        "form": {
-            "submitted": form_submitted,
-            "failed": form_failed,
-            "skipped": form_skipped,
-            "total": len(form_results),
-        },
+        "run_id": run_id,
+        "enqueued": enqueued,
+        "email_enqueued": len(email_eligible),
+        "form_enqueued": len(form_eligible),
         "manual": [
             {"name": b.get("name"), "opt_out_url": b.get("opt_out_url")} for b in manual_brokers
         ],

@@ -118,7 +118,7 @@ polls. Unlocks per-run progress and removes the timeout cliff.
 - [x] Front-end: "Submit Now" → queued → poll → final status; pipeline badge reflects active jobs.
 - [x] Tests for enqueue/transition/terminal/dedup/requeue states.
 
-> **Scope:** dashboard-only. Routing the monthly cron (`run_orchestration`) through the same queue for a single execution path is tracked as follow-up bead `open-delete-bpi`. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
+> **Scope:** dashboard on-demand submits *and* the monthly cron now share one execution path — `run_orchestration` enqueues `run_id`-tagged jobs (bead `open-delete-bpi`, done) that the worker drains, with `reconcile_run` keeping run counts current. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
 
 ### P1-2 — Observability is stdout logging only
 **Observed:** `logging` to stdout; `/health` returns `{status: ok}` without checking DB,
@@ -198,12 +198,14 @@ config, and curls the endpoints. Would have caught all three regressions.
 - [x] `scripts/smoke.sh` — hermetic `docker run` with a throwaway dry-run config + empty DB; asserts /health, /readyz, broker seeding, and a full job submit→poll→done; dumps container logs on failure. `make smoke` runs it locally.
 - [x] CI `smoke` job — builds the image with buildx + gha layer cache, then runs the script (`SKIP_BUILD=1`) against the live container.
 
-### P2-5 — Proof-of-opt-out / audit trail
+### P2-5 — Proof-of-opt-out / audit trail ✅
 **Observed:** the most valuable output of a privacy tool is *evidence*, which isn't
 persisted/exported today.
 **Direction:** Persist and allow export of per-broker request artifacts (timestamp, what
 was sent, confirmation link) for compliance and user assurance.
-**Beads:** artifact schema; capture on send/confirm; export endpoint/CSV.
+**Beads:**
+- [x] `get_audit_records()` joins brokers + submissions + confirmation links into per-submission evidence; `GET /api/audit` (JSON) + `GET /api/audit.csv` (download); dashboard "Export audit CSV" button.
+- [ ] Capture the *literal content sent* (rendered email body / form-field summary) at send time — follow-up bead `open-delete-iu7` (export covers timestamps/status/confirmation links today; the exact payload is not yet persisted).
 
 ---
 
