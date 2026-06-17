@@ -70,7 +70,7 @@ scripts/
 └── check_broker_urls.py # Network-gated opt-out URL liveness check (pure classify() is unit-tested)
 
 migrations/             # Alembic chain: 8458da365fd4 → b1f2c3d4e5f6 (runs.error_detail)
-                        #   → c2d3e4f5a6b7 (jobs table) → d3e4f5a6b7c8 (jobs.run_id)
+                        #   → c2d3e4f5a6b7 (jobs table) → d3e4f5a6b7c8 (jobs.run_id) → e4f5a6b7c8d9 (submissions.sent_content)
 
 tests/                  # 335 tests, ~88% coverage
 ├── test_config.py          # 28 tests
