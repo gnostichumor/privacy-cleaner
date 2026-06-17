@@ -87,10 +87,20 @@ class OptionsConfig(BaseModel):
     screenshot_on_error: bool = False
     dry_run: bool = False
     log_level: str = "INFO"
+    # "text" for human-readable logs (default) or "json" for structured output.
+    log_format: str = "text"
     validate_urls: bool = True
     # When set, all /api/* routes require this key via the X-API-Key header.
     # Empty = auth disabled (a startup warning is logged).
     dashboard_api_key: SecretStr = SecretStr("")
+
+    @field_validator("log_format")
+    @classmethod
+    def valid_log_format(cls, v: str) -> str:
+        if v not in {"text", "json"}:
+            msg = f"options.log_format: '{v}' is not valid. Use 'text' or 'json'."
+            raise ValueError(msg)
+        return v
 
 
 class Config(BaseModel):

@@ -20,6 +20,17 @@ def _write_config(data: dict[str, Any], dirpath: str) -> str:
     return str(target)
 
 
+@pytest.fixture(autouse=True)
+def _restore_main_globals() -> Generator[None, None, None]:
+    """Snapshot/restore app.main's module globals so lifespan and readiness
+    tests that mutate _config/_db/_scheduler can't leak into other tests."""
+    import app.main as main_mod
+
+    saved = (main_mod._config, main_mod._db, main_mod._scheduler)
+    yield
+    main_mod._config, main_mod._db, main_mod._scheduler = saved
+
+
 @pytest.fixture()
 def app_and_client() -> Generator[tuple[Any, Any, Any], None, None]:
     """Create a FastAPI app with a temp config and in-memory sqlite DB."""
@@ -69,10 +80,70 @@ def app_and_client() -> Generator[tuple[Any, Any, Any], None, None]:
 
 
 def test_health_endpoint_returns_ok(app_and_client: Any) -> None:
+    """/health stays a shallow liveness probe — no DB/scheduler dependency."""
     _app, client, _config = app_and_client
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_readyz_ready_when_db_and_scheduler_ok(app_and_client: Any) -> None:
+    from unittest.mock import MagicMock
+
+    import app.main as main_mod
+
+    _app, client, _config = app_and_client
+    saved = main_mod._scheduler
+    main_mod._scheduler = MagicMock(running=True)
+    try:
+        response = client.get("/readyz")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "ready"
+        assert body["checks"] == {"database": "ok", "scheduler": "ok"}
+    finally:
+        main_mod._scheduler = saved
+
+
+def test_readyz_not_ready_when_scheduler_down(app_and_client: Any) -> None:
+    import app.main as main_mod
+
+    _app, client, _config = app_and_client
+    saved = main_mod._scheduler
+    main_mod._scheduler = None  # not started
+    try:
+        response = client.get("/readyz")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "not_ready"
+        assert body["checks"]["scheduler"] == "error"
+        assert body["checks"]["database"] == "ok"
+    finally:
+        main_mod._scheduler = saved
+
+
+def test_readyz_not_ready_when_db_unavailable() -> None:
+    from unittest.mock import MagicMock
+
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    from app.main import app
+
+    saved_db = main_mod._db
+    saved_scheduler = main_mod._scheduler
+    main_mod._db = None  # not connected
+    main_mod._scheduler = MagicMock(running=True)
+    try:
+        client = TestClient(app)
+        response = client.get("/readyz")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "not_ready"
+        assert body["checks"]["database"] == "error"
+    finally:
+        main_mod._db = saved_db
+        main_mod._scheduler = saved_scheduler
 
 
 def test_get_config_returns_config(app_and_client: Any) -> None:
@@ -189,6 +260,7 @@ def test_lifespan_launches_and_stops_background_tasks() -> None:
                 new=AsyncMock(return_value=mock_db),
             ),
             patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.setup_logging"),
             patch("app.main.monitor_inbox", new_callable=AsyncMock) as mock_monitor,
             patch("app.main.process_confirmation_queue", new_callable=AsyncMock) as mock_queue,
             patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
@@ -242,6 +314,7 @@ def test_lifespan_uses_env_driven_paths(monkeypatch: pytest.MonkeyPatch) -> None
                 "app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())
             ) as mock_connect,
             patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.setup_logging"),
             patch("app.main.monitor_inbox", new_callable=AsyncMock),
             patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
             patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
@@ -259,3 +332,82 @@ def test_lifespan_uses_env_driven_paths(monkeypatch: pytest.MonkeyPatch) -> None
     finally:
         main_mod._config = saved_config
         main_mod._db = saved_db
+
+
+def test_lifespan_configures_logging_from_config() -> None:
+    """The lifespan wires setup_logging() with the config's level and format."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(log_level="DEBUG", log_format="json"),
+    )
+
+    saved_config = main_mod._config
+    saved_db = main_mod._db
+    try:
+        with (
+            patch("app.main.load_config", return_value=config),
+            patch("app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())),
+            patch("app.main.init_db", new_callable=AsyncMock),
+            patch("app.main.monitor_inbox", new_callable=AsyncMock),
+            patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
+            patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_scheduler,
+            patch("app.main.setup_logging") as mock_setup_logging,
+        ):
+            mock_scheduler.return_value = MagicMock()
+
+            async def _run() -> None:
+                async with main_mod.lifespan(main_mod.app):
+                    pass
+
+            asyncio.run(_run())
+
+        mock_setup_logging.assert_called_once_with("DEBUG", "json")
+    finally:
+        main_mod._config = saved_config
+        main_mod._db = saved_db
+
+
+def test_lifespan_starts_job_worker() -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+    with (
+        patch("app.main.load_config", return_value=config),
+        patch("app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())),
+        patch("app.main.init_db", new_callable=AsyncMock),
+        patch("app.main.setup_logging"),
+        patch("app.main.monitor_inbox", new_callable=AsyncMock),
+        patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
+        patch("app.main.process_job_queue", new_callable=AsyncMock) as mock_worker,
+        patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_sched,
+    ):
+        mock_sched.return_value = MagicMock()
+
+        async def _run() -> None:
+            async with main_mod.lifespan(main_mod.app):
+                mock_worker.assert_called_once()
+
+        asyncio.run(_run())

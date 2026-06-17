@@ -13,6 +13,7 @@ import aiosqlite
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.config import Config
+from app.redaction import redact_error
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ async def run_orchestration(config: Config, db: aiosqlite.Connection) -> dict[st
             },
         )
 
-    except Exception:
+    except Exception as exc:
         logger.exception("Orchestration failed")
         await update_run(
             db,
@@ -170,6 +171,7 @@ async def run_orchestration(config: Config, db: aiosqlite.Connection) -> dict[st
             {
                 "completed_at": datetime.now(UTC).isoformat(),
                 "status": "failed",
+                "error_detail": redact_error(str(exc)),
             },
         )
         raise

@@ -42,3 +42,4 @@ options:
   screenshot_on_error: true
   dry_run: false
   log_level: "INFO"
+  log_format: "text"   # "text" (human-readable) or "json" (structured, for log aggregators)

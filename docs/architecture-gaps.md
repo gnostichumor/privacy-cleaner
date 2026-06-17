@@ -112,11 +112,13 @@ with `pending → running → done/failed` that the submit route enqueues and th
 polls. Unlocks per-run progress and removes the timeout cliff.
 
 **Beads:**
-- [ ] `jobs` table (or reuse `submissions` status) + enqueue on submit.
-- [ ] Background worker consumes the queue; updates status.
-- [ ] `GET /api/jobs/{id}` (or extend pipeline) for polling.
-- [ ] Front-end: optimistic "queued" → poll → final status.
-- [ ] Tests for enqueue/transition/terminal states.
+- [x] Dedicated `jobs` table (queued/running/done/failed) + `POST /api/submit` enqueues (202) with active-job dedup.
+- [x] Background worker (`process_job_queue`, persistent lifespan task) drains the queue sequentially; re-enqueues orphaned `running` jobs on startup.
+- [x] `GET /api/jobs/{id}` for polling; `get_pipeline().active_job_status` surfaces in-flight work after reload.
+- [x] Front-end: "Submit Now" → queued → poll → final status; pipeline badge reflects active jobs.
+- [x] Tests for enqueue/transition/terminal/dedup/requeue states.
+
+> **Scope:** dashboard-only. Routing the monthly cron (`run_orchestration`) through the same queue for a single execution path is tracked as follow-up bead `open-delete-bpi`. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
 
 ### P1-2 — Observability is stdout logging only
 **Observed:** `logging` to stdout; `/health` returns `{status: ok}` without checking DB,
@@ -128,10 +130,10 @@ scheduler liveness; surface `submissions.error_message` and run failure detail i
 dashboard. Optionally expose minimal Prometheus-style metrics.
 
 **Beads:**
-- [ ] Structured logging formatter (keep human logs in dev).
-- [ ] `/health` deep check (DB ping, scheduler alive) vs. shallow `/livez`.
-- [ ] Surface failure reasons per broker/run in the UI.
-- [ ] (Optional) `/metrics` counters for sent/confirmed/failed.
+- [x] Structured logging formatter (`JsonFormatter`; `log_format: text|json`, default text). `setup_logging()` now wired into the lifespan (previously defined but never called).
+- [x] Deep readiness check at `/readyz` (DB `SELECT 1` + `scheduler.running`, 503 when not ready); `/health` stays shallow (liveness). Scheduler exposed via `main.get_scheduler()`. P2-2 compose healthcheck should target `/readyz`.
+- [x] Surface failure reasons per broker (`submissions.error_message` via `get_pipeline().last_error`) *and* per run (`runs.error_detail`, added by migration `b1f2c3d4e5f6`); dashboard shows them as a tooltip + inline note. Email-engine error path now redacted via shared `app.redaction.redact_error`.
+- [x] `/metrics` counters (brokers/submissions/jobs by status), Prometheus text exposition, unauthenticated like `/health`.
 
 ### P1-3 — Config & DB paths are hardcoded
 **Observed:** `app/main.py` hardcodes `/app/config.yaml` and `/app/state.db`; tests must
@@ -164,30 +166,37 @@ collapses the two-file split). For a *security* tool this is table stakes.
 
 ## 🟢 P2 — Polish & longevity
 
-### P2-1 — Governance files
+### P2-1 — Governance files ✅
 **Observed:** no `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, or `CHANGELOG.md`.
 **Direction:** Add them. `LICENSE` is legally important before sharing; `SECURITY.md`
 sets a disclosure path (apt for this domain).
-**Beads:** `LICENSE`; `SECURITY.md`; `CONTRIBUTING.md`; `CHANGELOG.md` (Keep a Changelog).
+**Beads:**
+- [x] `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` (Keep a Changelog).
 
-### P2-2 — Compose healthcheck
+### P2-2 — Compose healthcheck ✅
 **Observed:** `docker-compose.yml` has `restart: unless-stopped` but no `healthcheck`.
 **Direction:** Add a `healthcheck` hitting `/health` (or `/livez`) so Docker knows true health.
-**Beads:** compose `healthcheck`; align restart policy with it.
+**Beads:**
+- [x] compose `healthcheck` (`curl -fsS /readyz`, 30s interval, 15s start_period); kept `restart: unless-stopped`. Targets the deep `/readyz` probe so Docker only reports healthy when DB + scheduler are up. Live-verified: container reaches `healthy`.
 
-### P2-3 — Broker data as code-with-tests
+### P2-3 — Broker data as code-with-tests ✅
 **Observed:** `brokers.yaml` is the highest-churn, highest-risk asset; opt-out URLs rot,
 and the only safeguard is a "verify before changing" note.
 **Direction:** A periodic, network-gated job that pings opt-out URLs and flags 404s/redirects;
 turn the manual warning into an automated check (separate from the unit suite).
-**Beads:** URL-liveness checker script; scheduled (cron/CI) run; report drift.
+**Beads:**
+- [x] URL-liveness checker script — `scripts/check_broker_urls.py` (pure `classify()` + `httpx` orchestration); `tests/test_check_broker_urls.py` covers the logic via `httpx.MockTransport`, no real network.
+- [x] Scheduled (cron/CI) run — `.github/workflows/broker-urls.yml` runs weekly + on `workflow_dispatch`, separate from the unit suite.
+- [x] Report drift — prints one line per broker + a summary, exits 1 on any `drift` (404/5xx/cross-host redirect); unreachable is a warning, not a hard failure.
 
-### P2-4 — End-to-end / container smoke test in CI
+### P2-4 — End-to-end / container smoke test in CI ✅
 **Observed:** strong unit coverage, but nothing exercises the real container; the Python
 3.10, import-path, and CI-browser bugs *only* surfaced when we actually ran Docker.
 **Direction:** A lightweight CI job that builds the image, boots it with a throwaway
 config, and curls the endpoints. Would have caught all three regressions.
-**Beads:** dockerized boot+curl smoke script; CI job (post-build); seed throwaway DB.
+**Beads:**
+- [x] `scripts/smoke.sh` — hermetic `docker run` with a throwaway dry-run config + empty DB; asserts /health, /readyz, broker seeding, and a full job submit→poll→done; dumps container logs on failure. `make smoke` runs it locally.
+- [x] CI `smoke` job — builds the image with buildx + gha layer cache, then runs the script (`SKIP_BUILD=1`) against the live container.
 
 ### P2-5 — Proof-of-opt-out / audit trail
 **Observed:** the most valuable output of a privacy tool is *evidence*, which isn't

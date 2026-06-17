@@ -15,6 +15,7 @@ import aiosmtplib
 from app.config import Config, EmailConfig, ProfileConfig
 from app.db import insert_submission
 from app.email_templates import TEMPLATES
+from app.redaction import redact_error
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ async def send_optout_email(
                         {
                             "broker_id": broker_id,
                             "status": "failed",
-                            "error_message": str(exc),
+                            "error_message": redact_error(str(exc)),
                         },
                     )
             except Exception as db_exc:
