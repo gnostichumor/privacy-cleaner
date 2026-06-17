@@ -4,6 +4,8 @@ Automated data broker opt-out tool. Sends opt-out emails and submits web forms t
 
 **Status:** Phases 1-6 complete. Web dashboard live at `/`.
 
+> **New here?** See **[human-readme.md](human-readme.md)** for a step-by-step walkthrough — Part 1 spins the service up (junior-engineer guide), Part 2 covers using the dashboard / email / manual steps (non-technical guide).
+
 ## Quick Start
 
 ```bash
