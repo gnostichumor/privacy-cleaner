@@ -605,6 +605,31 @@ async def get_stats(conn: aiosqlite.Connection) -> dict[str, Any]:
     }
 
 
+async def get_metrics(conn: aiosqlite.Connection) -> dict[str, Any]:
+    """Return operational counters for the /metrics endpoint.
+
+    Counts brokers, plus submissions and jobs grouped by status. Status dicts
+    are empty when no rows exist.
+    """
+    cursor = await conn.execute("SELECT COUNT(*) FROM brokers")
+    row = await cursor.fetchone()
+    brokers_total = int(tuple(row)[0]) if row else 0
+
+    cursor = await conn.execute(
+        "SELECT status, COUNT(*) FROM submissions GROUP BY status"
+    )
+    submissions_by_status = {str(r[0]): int(r[1]) for r in await cursor.fetchall()}
+
+    cursor = await conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")
+    jobs_by_status = {str(r[0]): int(r[1]) for r in await cursor.fetchall()}
+
+    return {
+        "brokers_total": brokers_total,
+        "submissions_by_status": submissions_by_status,
+        "jobs_by_status": jobs_by_status,
+    }
+
+
 async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     """Return every broker joined to its most recent submission, for the
     dashboard pipeline table. Sorted by method then name. Brokers with no
