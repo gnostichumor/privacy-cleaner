@@ -72,11 +72,17 @@ for i in $(seq 1 30); do
   if [ "$i" -eq 30 ]; then echo "FAIL: /readyz never became ready"; exit 1; fi
 done
 
+# Capture-then-match (no `curl | grep -q`): under `set -o pipefail`, grep -q
+# closes the pipe on first match and curl gets SIGPIPE (exit 141), which
+# pipefail turns into a spurious failure on larger bodies. Match the captured
+# string with bash globbing instead — no pipe, no flake.
 echo "==> /health"
-curl -fsS "$BASE/health" | grep -q '"status":"ok"' || { echo "FAIL: /health"; exit 1; }
+HEALTH="$(curl -fsS "$BASE/health")"
+[[ "$HEALTH" == *'"status":"ok"'* ]] || { echo "FAIL: /health -> $HEALTH"; exit 1; }
 
 echo "==> /readyz (deep: DB + scheduler)"
-curl -fsS "$BASE/readyz" | grep -q '"status":"ready"' || { echo "FAIL: /readyz"; exit 1; }
+READYZ="$(curl -fsS "$BASE/readyz")"
+[[ "$READYZ" == *'"status":"ready"'* ]] || { echo "FAIL: /readyz -> $READYZ"; exit 1; }
 
 echo "==> Seeding brokers"
 docker exec "$CONTAINER" python -m scripts.import_brokers
@@ -100,6 +106,7 @@ for i in $(seq 1 30); do
 done
 
 echo "==> Dashboard serves HTML"
-curl -fsS "$BASE/" | grep -qi "<html" || { echo "FAIL: dashboard HTML"; exit 1; }
+HTML="$(curl -fsS "$BASE/")"
+[[ "$HTML" == *"<html"* || "$HTML" == *"<HTML"* ]] || { echo "FAIL: dashboard HTML"; exit 1; }
 
 echo "==> SMOKE PASSED"
