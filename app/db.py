@@ -700,3 +700,45 @@ async def get_active_job_for_broker(
     )
     row = await cursor.fetchone()
     return _job_from_row(row) if row else None
+
+
+async def mark_job_running(conn: aiosqlite.Connection, job_id: int) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='running', started_at=datetime('now') WHERE id = ?",
+        (job_id,),
+    )
+    await conn.commit()
+
+
+async def mark_job_done(
+    conn: aiosqlite.Connection, job_id: int, *, submission_id: int | None = None
+) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='done', finished_at=datetime('now'), submission_id=? WHERE id = ?",
+        (submission_id, job_id),
+    )
+    await conn.commit()
+
+
+async def mark_job_failed(
+    conn: aiosqlite.Connection,
+    job_id: int,
+    error_detail: str,
+    *,
+    submission_id: int | None = None,
+) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='failed', finished_at=datetime('now'), "
+        "error_detail=?, submission_id=? WHERE id = ?",
+        (error_detail, submission_id, job_id),
+    )
+    await conn.commit()
+
+
+async def requeue_running_jobs(conn: aiosqlite.Connection) -> int:
+    """Reset orphaned 'running' jobs to 'queued' on startup. Returns count reset."""
+    cursor = await conn.execute(
+        "UPDATE jobs SET status='queued', started_at=NULL WHERE status='running'"
+    )
+    await conn.commit()
+    return int(cursor.rowcount)
