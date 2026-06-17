@@ -83,7 +83,7 @@
       </section>
     </div>
     <section class="panel">
-      <h2>Run history</h2>
+      <h2>Run history <button id="export-audit" class="ghost" title="Download proof-of-opt-out evidence as CSV">Export audit CSV</button></h2>
       <div id="runs"><div class="msg">Loading…</div></div>
     </section>
   </main>
@@ -246,6 +246,23 @@
           (body || '<tr><td colspan="7" class="msg">No runs yet</td></tr>') + "</tbody></table>";
       } catch (e) { panelError("runs", loadRuns); }
     }
+
+    // --- Audit CSV export (uses apiFetch so the API key header is sent) -----
+    document.getElementById("export-audit").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; const label = btn.textContent; btn.textContent = "…";
+      try {
+        const r = await apiFetch("/api/audit.csv");
+        if (!r.ok) throw new Error(String(r.status));
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = "audit.csv";
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) { /* leave button; user can retry */ }
+      finally { btn.disabled = false; btn.textContent = label; }
+    });
 
     function loadAll() { loadStats(); loadPipeline(); loadManual(); loadRuns(); }
     loadAll();
