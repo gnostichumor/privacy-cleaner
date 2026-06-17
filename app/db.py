@@ -82,17 +82,33 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 """
 
+JOBS_DDL = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    broker_id INTEGER NOT NULL REFERENCES brokers(id),
+    method TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK(status IN ('queued','running','done','failed')),
+    created_at TEXT DEFAULT (datetime('now')),
+    started_at TEXT,
+    finished_at TEXT,
+    error_detail TEXT,
+    submission_id INTEGER REFERENCES submissions(id)
+);
+"""
+
 INDEXES_DDL = [
     "CREATE INDEX IF NOT EXISTS idx_submissions_broker ON submissions(broker_id);",
     "CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);",
     "CREATE INDEX IF NOT EXISTS idx_confirmation_queue_status ON confirmation_queue(status);",
     "CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at);",
+    "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);",
 ]
 
 
 async def init_db(conn: aiosqlite.Connection) -> None:
     """Create all tables and indexes if they do not exist."""
-    for ddl in [BROKERS_DDL, SUBMISSIONS_DDL, CONFIRMATION_QUEUE_DDL, RUNS_DDL]:
+    for ddl in [BROKERS_DDL, SUBMISSIONS_DDL, CONFIRMATION_QUEUE_DDL, RUNS_DDL, JOBS_DDL]:
         await conn.execute(ddl)
     for ddl in INDEXES_DDL:
         await conn.execute(ddl)
@@ -619,3 +635,45 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Jobs (background queue — P1-1)
+# ---------------------------------------------------------------------------
+
+_JOB_COLUMNS = (
+    "id, broker_id, method, status, created_at, "
+    "started_at, finished_at, error_detail, submission_id"
+)
+_JOB_KEYS = [
+    "id",
+    "broker_id",
+    "method",
+    "status",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "error_detail",
+    "submission_id",
+]
+
+
+def _job_from_row(row: Any) -> dict[str, Any]:
+    return dict(zip(_JOB_KEYS, row))
+
+
+async def insert_job(conn: aiosqlite.Connection, broker_id: int, method: str) -> int:
+    """Enqueue a job for a broker. Returns the new job id."""
+    cursor = await conn.execute(
+        "INSERT INTO jobs (broker_id, method, status) VALUES (?, ?, 'queued')",
+        (broker_id, method),
+    )
+    await conn.commit()
+    return int(cursor.lastrowid or 0)
+
+
+async def get_job(conn: aiosqlite.Connection, job_id: int) -> dict[str, Any] | None:
+    """Return a job by id, or None."""
+    cursor = await conn.execute(f"SELECT {_JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,))
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None

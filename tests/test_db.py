@@ -15,6 +15,7 @@ from app.db import (
     get_brokers_by_method,
     get_brokers_by_ownership_group,
     get_eligible_brokers,
+    get_job,
     get_latest_submission,
     get_pending_confirmations,
     get_pipeline,
@@ -26,6 +27,7 @@ from app.db import (
     insert_broker,
     insert_brokers,
     insert_confirmation,
+    insert_job,
     insert_run,
     insert_submission,
     mark_confirmation_processed,
@@ -633,3 +635,21 @@ def test_validate_wait_without_selector_or_value_raises() -> None:
 def test_validate_value_too_long_raises() -> None:
     with pytest.raises(ValueError, match="value exceeds 2048"):
         _validate_actions([{"type": "fill", "selector": "x", "value": "v" * 2049}])
+
+
+@pytest.mark.asyncio
+async def test_insert_and_get_job(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="JobCo", method="form")
+    job_id = await insert_job(db, bid, "form")
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["broker_id"] == bid
+    assert job["method"] == "form"
+    assert job["status"] == "queued"
+    assert job["submission_id"] is None
+    assert job["error_detail"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_job_missing_returns_none(db: aiosqlite.Connection) -> None:
+    assert await get_job(db, 99999) is None
