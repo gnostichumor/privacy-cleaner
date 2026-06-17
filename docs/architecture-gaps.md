@@ -112,11 +112,13 @@ with `pending → running → done/failed` that the submit route enqueues and th
 polls. Unlocks per-run progress and removes the timeout cliff.
 
 **Beads:**
-- [ ] `jobs` table (or reuse `submissions` status) + enqueue on submit.
-- [ ] Background worker consumes the queue; updates status.
-- [ ] `GET /api/jobs/{id}` (or extend pipeline) for polling.
-- [ ] Front-end: optimistic "queued" → poll → final status.
-- [ ] Tests for enqueue/transition/terminal states.
+- [x] Dedicated `jobs` table (queued/running/done/failed) + `POST /api/submit` enqueues (202) with active-job dedup.
+- [x] Background worker (`process_job_queue`, persistent lifespan task) drains the queue sequentially; re-enqueues orphaned `running` jobs on startup.
+- [x] `GET /api/jobs/{id}` for polling; `get_pipeline().active_job_status` surfaces in-flight work after reload.
+- [x] Front-end: "Submit Now" → queued → poll → final status; pipeline badge reflects active jobs.
+- [x] Tests for enqueue/transition/terminal/dedup/requeue states.
+
+> **Scope:** dashboard-only. Routing the monthly cron (`run_orchestration`) through the same queue for a single execution path is tracked as follow-up bead `open-delete-bpi`. Design: `docs/superpowers/specs/2026-06-16-job-queue-design.md`.
 
 ### P1-2 — Observability is stdout logging only
 **Observed:** `logging` to stdout; `/health` returns `{status: ok}` without checking DB,

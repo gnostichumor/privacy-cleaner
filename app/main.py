@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from app.config import Config, get_config_path, get_database_path, load_config
 from app.db import init_db
 from app.engine.inbox_monitor import monitor_inbox, process_confirmation_queue
+from app.engine.job_worker import process_job_queue
 from app.logging_config import setup_logging
 from app.scheduler import start_scheduler
 from app.web.routes import router
@@ -61,8 +62,11 @@ async def lifespan(application: FastAPI) -> asyncio.AbstractAsyncContextManager[
                 "confirmation-processor",
             )
         ),
+        asyncio.create_task(
+            _supervise(process_job_queue(_config, _db, stop_event=stop_event), "job-worker")
+        ),
     ]
-    logger.info("Inbox monitor and confirmation processor started")
+    logger.info("Inbox monitor, confirmation processor, and job worker started")
 
     _scheduler = await start_scheduler(_config, _db)
     logger.info("Monthly scheduler started")

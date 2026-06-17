@@ -18,16 +18,17 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import Config
 from app.db import (
+    get_active_job_for_broker,
     get_broker,
     get_brokers_by_method,
+    get_job,
     get_latest_submission,
     get_pipeline,
     get_recent_runs,
     get_stats,
+    insert_job,
     update_submission_status,
 )
-from app.engine.browser_engine import run_broker_form
-from app.engine.email_engine import send_optout_email
 
 router = APIRouter()
 
@@ -167,9 +168,10 @@ async def api_runs(
 
 
 @router.post("/api/submit/{broker_id}", dependencies=[RequireApiKey])
-async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[str, Any]:
-    """Trigger a single broker's opt-out. Dispatches by method; manual brokers
-    are rejected (400). Honors config.options.dry_run."""
+async def api_submit(broker_id: int, conn: DbConn) -> JSONResponse:
+    """Enqueue a broker's opt-out as a background job. Returns 202 with the job id.
+    Manual brokers are rejected (400). If an active job already exists for the
+    broker, that job is returned instead of enqueuing a duplicate."""
     broker = await get_broker(conn, broker_id)
     if broker is None:
         raise HTTPException(status_code=404, detail=f"Broker {broker_id} not found")
@@ -177,23 +179,27 @@ async def api_submit(broker_id: int, conn: DbConn, config: AppConfig) -> dict[st
     method = broker.get("method")
     if method == "manual":
         raise HTTPException(status_code=400, detail="Manual brokers cannot be automated")
+    if method not in ("email", "form"):
+        raise HTTPException(status_code=400, detail=f"Unsupported method: {method}")
 
-    dry_run = config.options.dry_run
-    try:
-        if method == "email":
-            result = await send_optout_email(
-                broker, config.profile, config.email, dry_run=dry_run, db=conn
-            )
-        elif method == "form":
-            result = await run_broker_form(broker, config.profile, config, dry_run=dry_run, db=conn)
-        else:
-            raise HTTPException(status_code=400, detail=f"Unsupported method: {method}")
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001 — surface engine failures as 500
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    existing = await get_active_job_for_broker(conn, broker_id)
+    if existing is not None:
+        return JSONResponse(
+            status_code=202,
+            content={"job_id": existing["id"], "status": existing["status"]},
+        )
 
-    return {"broker_id": broker_id, "status": result.get("status")}
+    job_id = await insert_job(conn, broker_id, method)
+    return JSONResponse(status_code=202, content={"job_id": job_id, "status": "queued"})
+
+
+@router.get("/api/jobs/{job_id}", dependencies=[RequireApiKey])
+async def api_job(job_id: int, conn: DbConn) -> dict[str, Any]:
+    """Return a single job's status for dashboard polling."""
+    job = await get_job(conn, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    return job
 
 
 @router.post("/api/confirm/{broker_id}", dependencies=[RequireApiKey])

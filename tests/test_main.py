@@ -376,3 +376,38 @@ def test_lifespan_configures_logging_from_config() -> None:
     finally:
         main_mod._config = saved_config
         main_mod._db = saved_db
+
+
+def test_lifespan_starts_job_worker() -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import app.main as main_mod
+    from app.config import Address, Config, EmailConfig, OptionsConfig, ProfileConfig
+
+    config = Config(
+        profile=ProfileConfig(
+            first_name="T",
+            last_name="T",
+            email="t@t.com",
+            addresses=[Address(street="S", city="C", state="ST", zip="Z")],
+        ),
+        email=EmailConfig(smtp_host="localhost"),
+        options=OptionsConfig(),
+    )
+    with (
+        patch("app.main.load_config", return_value=config),
+        patch("app.main.aiosqlite.connect", new=AsyncMock(return_value=AsyncMock())),
+        patch("app.main.init_db", new_callable=AsyncMock),
+        patch("app.main.setup_logging"),
+        patch("app.main.monitor_inbox", new_callable=AsyncMock),
+        patch("app.main.process_confirmation_queue", new_callable=AsyncMock),
+        patch("app.main.process_job_queue", new_callable=AsyncMock) as mock_worker,
+        patch("app.main.start_scheduler", new_callable=AsyncMock) as mock_sched,
+    ):
+        mock_sched.return_value = MagicMock()
+
+        async def _run() -> None:
+            async with main_mod.lifespan(main_mod.app):
+                mock_worker.assert_called_once()
+
+        asyncio.run(_run())

@@ -100,6 +100,7 @@ async def test_pipeline_sorted_and_projected(
         "last_status",
         "last_submitted_at",
         "last_error",
+        "active_job_status",
     }
 
 
@@ -151,26 +152,28 @@ async def test_runs_newest_first_keyed_run_id(
 # ---------------------------------------------------------------------------
 
 
-async def test_submit_email_broker_dry_run(
-    client_db: tuple[AsyncClient, aiosqlite.Connection],
-) -> None:
-    client, conn = client_db
-    bid = await insert_broker(conn, {"name": "E1", "method": "email", "email": "e1@x.test"})
-
-    resp = await client.post(f"/api/submit/{bid}")
-    assert resp.status_code == 200
-    assert resp.json() == {"broker_id": bid, "status": "dry_run"}
-
-
-async def test_submit_form_broker_dry_run(
+async def test_submit_enqueues_job(
     client_db: tuple[AsyncClient, aiosqlite.Connection],
 ) -> None:
     client, conn = client_db
     bid = await insert_broker(conn, {"name": "F1", "method": "form", "actions": []})
 
     resp = await client.post(f"/api/submit/{bid}")
-    assert resp.status_code == 200
-    assert resp.json() == {"broker_id": bid, "status": "dry_run"}
+    assert resp.status_code == 202
+    body = resp.json()
+    assert body["status"] == "queued"
+    assert isinstance(body["job_id"], int)
+
+
+async def test_submit_dedups_active_job(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, conn = client_db
+    bid = await insert_broker(conn, {"name": "F2", "method": "form", "actions": []})
+
+    first = (await client.post(f"/api/submit/{bid}")).json()["job_id"]
+    second = (await client.post(f"/api/submit/{bid}")).json()
+    assert second["job_id"] == first  # no duplicate enqueue
 
 
 async def test_submit_manual_broker_rejected(
@@ -289,4 +292,26 @@ async def test_submit_requires_key_when_configured(
     assert (await client.post(f"/api/submit/{bid}")).status_code == 401
     assert (
         await client.post(f"/api/submit/{bid}", headers={"X-API-Key": "s3cret"})
-    ).status_code == 200
+    ).status_code == 202
+
+
+async def test_get_job_returns_status(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, conn = client_db
+    bid = await insert_broker(conn, {"name": "FormCo", "method": "form", "actions": []})
+    job_id = (await client.post(f"/api/submit/{bid}")).json()["job_id"]
+    resp = await client.get(f"/api/jobs/{job_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == job_id
+    assert body["status"] == "queued"
+    assert body["broker_id"] == bid
+
+
+async def test_get_job_404_when_missing(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, _conn = client_db
+    resp = await client.get("/api/jobs/99999")
+    assert resp.status_code == 404

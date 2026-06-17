@@ -10,12 +10,15 @@ import pytest
 from app.db import (
     INDEXES_DDL,
     _validate_actions,
+    get_active_job_for_broker,
     get_all_brokers,
     get_broker,
     get_brokers_by_method,
     get_brokers_by_ownership_group,
     get_eligible_brokers,
+    get_job,
     get_latest_submission,
+    get_next_queued_job,
     get_pending_confirmations,
     get_pipeline,
     get_recent_runs,
@@ -26,9 +29,14 @@ from app.db import (
     insert_broker,
     insert_brokers,
     insert_confirmation,
+    insert_job,
     insert_run,
     insert_submission,
     mark_confirmation_processed,
+    mark_job_done,
+    mark_job_failed,
+    mark_job_running,
+    requeue_running_jobs,
     update_run,
     update_submission_status,
 )
@@ -633,3 +641,116 @@ def test_validate_wait_without_selector_or_value_raises() -> None:
 def test_validate_value_too_long_raises() -> None:
     with pytest.raises(ValueError, match="value exceeds 2048"):
         _validate_actions([{"type": "fill", "selector": "x", "value": "v" * 2049}])
+
+
+@pytest.mark.asyncio
+async def test_insert_and_get_job(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="JobCo", method="form")
+    job_id = await insert_job(db, bid, "form")
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["broker_id"] == bid
+    assert job["method"] == "form"
+    assert job["status"] == "queued"
+    assert job["submission_id"] is None
+    assert job["error_detail"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_job_missing_returns_none(db: aiosqlite.Connection) -> None:
+    assert await get_job(db, 99999) is None
+
+
+@pytest.mark.asyncio
+async def test_get_next_queued_job_fifo(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Q", method="email")
+    first = await insert_job(db, bid, "email")
+    await insert_job(db, bid, "email")
+    nxt = await get_next_queued_job(db)
+    assert nxt is not None
+    assert nxt["id"] == first  # oldest queued first
+
+
+@pytest.mark.asyncio
+async def test_get_next_queued_job_none_when_empty(db: aiosqlite.Connection) -> None:
+    assert await get_next_queued_job(db) is None
+
+
+@pytest.mark.asyncio
+async def test_get_active_job_for_broker(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="A", method="form")
+    job_id = await insert_job(db, bid, "form")
+    active = await get_active_job_for_broker(db, bid)
+    assert active is not None and active["id"] == job_id
+
+
+@pytest.mark.asyncio
+async def test_get_active_job_for_broker_none_when_terminal(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Bterm", method="form")
+    job_id = await insert_job(db, bid, "form")
+    await mark_job_done(db, job_id)
+    assert await get_active_job_for_broker(db, bid) is None
+
+
+@pytest.mark.asyncio
+async def test_mark_job_running_sets_started_at(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="R", method="email")
+    job_id = await insert_job(db, bid, "email")
+    await mark_job_running(db, job_id)
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["status"] == "running"
+    assert job["started_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_mark_job_done_links_submission(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="D", method="email")
+    sub_id = await insert_submission(db, {"broker_id": bid, "status": "sent"})
+    job_id = await insert_job(db, bid, "email")
+    await mark_job_done(db, job_id, submission_id=sub_id)
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["status"] == "done"
+    assert job["finished_at"] is not None
+    assert job["submission_id"] == sub_id
+
+
+@pytest.mark.asyncio
+async def test_mark_job_failed_records_detail(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="F", method="form")
+    job_id = await insert_job(db, bid, "form")
+    await mark_job_failed(db, job_id, "boom")
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["status"] == "failed"
+    assert job["error_detail"] == "boom"
+    assert job["finished_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_requeue_running_jobs(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="RQ", method="email")
+    job_id = await insert_job(db, bid, "email")
+    await mark_job_running(db, job_id)
+    count = await requeue_running_jobs(db)
+    assert count == 1
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["status"] == "queued"
+    assert job["started_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_includes_active_job_status(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Pjob", method="form")
+    await insert_job(db, bid, "form")  # queued
+    row = (await get_pipeline(db))[0]
+    assert row["active_job_status"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_active_job_status_null_when_none(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="Pnone", method="form")
+    row = (await get_pipeline(db))[0]
+    assert row["active_job_status"] is None
