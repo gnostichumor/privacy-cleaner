@@ -22,7 +22,7 @@ Automated data broker opt-out tool. FastAPI + aiosqlite, single Docker container
 | `make clean` | remove __pycache__, *.pyc, state.db |
 
 - `make lint` does NOT type-check. Use `make check` for the full gate.
-- CI (`.github/workflows/ci.yml`) has three jobs: `check` (lint + format + mypy + pytest), `security` (`pip-audit` on both requirements files, `detect-secrets-hook` enforcing `.secrets.baseline`, and a Trivy filesystem scan failing on CRITICAL/HIGH), and `smoke` (builds the image with buildx layer caching, then runs `scripts/smoke.sh` against the live container). Dependabot (`.github/dependabot.yml`) watches pip + github-actions + docker; CODEOWNERS gates review.
+- CI (`.github/workflows/ci.yml`) has three jobs: `check` (lint + format + mypy + pytest), `security` (`pip-audit` on both requirements files, `detect-secrets-hook` enforcing `.secrets.baseline`, and a Trivy filesystem scan failing on CRITICAL/HIGH), and `smoke` (builds the image with buildx layer caching, then runs `scripts/smoke.sh` against the live container). Dependabot (`.github/dependabot.yml`) watches pip + github-actions + docker; CODEOWNERS gates review. A separate scheduled workflow (`.github/workflows/broker-urls.yml`, weekly + `workflow_dispatch`) runs `python -m scripts.check_broker_urls` to flag opt-out URL drift; it hits the real network and is not part of the unit suite.
 - Non-root user in Dockerfile: the Noble base image's built-in `pwuser` (UID 1001) — do not change.
 - Prod Python 3.12 (Docker, Noble base image); dev venv 3.12. Code targets 3.12 (uses `datetime.UTC`, 3.11+), so the base image MUST ship ≥3.12.
 - `scripts/` `tests/` `migrations/versions/` have per-file ruff lint ignores; see `pyproject.toml`.
@@ -46,6 +46,7 @@ app/web/static/index.html  # Single-page dashboard — inline CSS+vanilla JS, 4 
 migrations/            # Alembic: env.py (DATABASE_URL override) + 8458da365fd4 (initial_schema) → b1f2c3d4e5f6 (runs.error_detail) → c2d3e4f5a6b7 (jobs table) ✓
 data/brokers.yaml      # 30 brokers: 10 email, 15 form (with declarative actions), 5 manual ✓
 scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_path params) ✓
+scripts/check_broker_urls.py # Network-gated liveness check for opt-out URLs; pure classify() is unit-tested ✓
 ```
 
 ### Implemented (Phases 1–6)
@@ -114,6 +115,7 @@ scripts/import_brokers.py    # Seed DB from data/brokers.yaml (yaml_path + db_pa
 - `tests/test_config.py` uses `tempfile.TemporaryDirectory()` for YAML config files.
 - `tests/test_main.py` patches `_config`/`_db` module globals before creating TestClient.
 - `tests/test_import_brokers.py` calls `main(yaml_path=..., db_path=...)` with temp files.
+- `tests/test_check_broker_urls.py` tests `classify`/`load_broker_urls` and exercises `check_all` via `httpx.MockTransport` — no real network.
 - `tests/test_migrations.py` uses Alembic command API (`upgrade()`/`downgrade()`) with temp SQLite.
 - `tests/test_broker_actions.py` loads `data/brokers.yaml` and validates actions structure (12 tests).
 - `tests/test_email_engine.py` patches `aiosmtplib.SMTP` with `FakeSMTP` for SMTP tests.

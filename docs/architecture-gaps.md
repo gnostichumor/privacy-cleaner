@@ -178,12 +178,15 @@ sets a disclosure path (apt for this domain).
 **Beads:**
 - [x] compose `healthcheck` (`curl -fsS /readyz`, 30s interval, 15s start_period); kept `restart: unless-stopped`. Targets the deep `/readyz` probe so Docker only reports healthy when DB + scheduler are up. Live-verified: container reaches `healthy`.
 
-### P2-3 — Broker data as code-with-tests
+### P2-3 — Broker data as code-with-tests ✅
 **Observed:** `brokers.yaml` is the highest-churn, highest-risk asset; opt-out URLs rot,
 and the only safeguard is a "verify before changing" note.
 **Direction:** A periodic, network-gated job that pings opt-out URLs and flags 404s/redirects;
 turn the manual warning into an automated check (separate from the unit suite).
-**Beads:** URL-liveness checker script; scheduled (cron/CI) run; report drift.
+**Beads:**
+- [x] URL-liveness checker script — `scripts/check_broker_urls.py` (pure `classify()` + `httpx` orchestration); `tests/test_check_broker_urls.py` covers the logic via `httpx.MockTransport`, no real network.
+- [x] Scheduled (cron/CI) run — `.github/workflows/broker-urls.yml` runs weekly + on `workflow_dispatch`, separate from the unit suite.
+- [x] Report drift — prints one line per broker + a summary, exits 1 on any `drift` (404/5xx/cross-host redirect); unreachable is a warning, not a hard failure.
 
 ### P2-4 — End-to-end / container smoke test in CI ✅
 **Observed:** strong unit coverage, but nothing exercises the real container; the Python
