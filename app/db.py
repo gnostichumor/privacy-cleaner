@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 import aiosqlite
@@ -774,3 +775,39 @@ async def requeue_running_jobs(conn: aiosqlite.Connection) -> int:
     )
     await conn.commit()
     return int(cursor.rowcount)
+
+
+async def reconcile_run(conn: aiosqlite.Connection, run_id: int) -> None:
+    """Recompute a run's aggregate counts from its jobs' linked submissions and
+    mark it completed once no jobs remain queued/running.
+
+    Counts: sent = submissions sent/submitted, skipped = submissions skipped,
+    failed = jobs in 'failed' state. A run already marked 'failed' (orchestration
+    setup error) is never resurrected to 'completed'.
+    """
+    cursor = await conn.execute(
+        """SELECT
+             SUM(CASE WHEN s.status IN ('sent','submitted') THEN 1 ELSE 0 END),
+             SUM(CASE WHEN s.status = 'skipped' THEN 1 ELSE 0 END),
+             SUM(CASE WHEN j.status = 'failed' THEN 1 ELSE 0 END),
+             SUM(CASE WHEN j.status IN ('queued','running') THEN 1 ELSE 0 END)
+           FROM jobs j
+           LEFT JOIN submissions s ON s.id = j.submission_id
+           WHERE j.run_id = ?""",
+        (run_id,),
+    )
+    row = await cursor.fetchone()
+    sent, skipped, failed, pending = (int(x or 0) for x in (tuple(row) if row else (0, 0, 0, 0)))
+
+    updates: dict[str, Any] = {
+        "sent_count": sent,
+        "skipped_count": skipped,
+        "failed_count": failed,
+    }
+    if pending == 0:
+        cur = await conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,))
+        current = await cur.fetchone()
+        if current and tuple(current)[0] != "failed":
+            updates["status"] = "completed"
+            updates["completed_at"] = datetime.now(UTC).isoformat()
+    await update_run(conn, run_id, updates)
