@@ -119,3 +119,14 @@ def test_jobs_table_created_at_head() -> None:
         conn.close()
         assert "jobs" in tables
         assert {"id", "broker_id", "method", "status", "submission_id"}.issubset(cols)
+
+
+def test_jobs_run_id_column_at_head() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = str(Path(tmp) / "test.db")
+        cfg = _alembic_cfg(f"sqlite:///{db_path}")
+        upgrade(cfg, "head")
+        conn = sqlite3.connect(db_path)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        conn.close()
+        assert "run_id" in cols

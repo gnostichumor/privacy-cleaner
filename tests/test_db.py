@@ -786,3 +786,22 @@ async def test_get_metrics_counts(db: aiosqlite.Connection) -> None:
     assert metrics["brokers_total"] == 2
     assert metrics["submissions_by_status"] == {"sent": 2, "failed": 1}
     assert metrics["jobs_by_status"] == {"queued": 2}
+
+
+@pytest.mark.asyncio
+async def test_insert_job_with_run_id(db: aiosqlite.Connection) -> None:
+    rid = await insert_run(db, {"total_brokers": 1})
+    bid = await _insert_sample_broker(db, name="RJ", method="email")
+    job_id = await insert_job(db, bid, "email", run_id=rid)
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["run_id"] == rid
+
+
+@pytest.mark.asyncio
+async def test_insert_job_defaults_run_id_none(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="RJ2", method="form")
+    job_id = await insert_job(db, bid, "form")
+    job = await get_job(db, job_id)
+    assert job is not None
+    assert job["run_id"] is None

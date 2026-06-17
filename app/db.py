@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     started_at TEXT,
     finished_at TEXT,
     error_detail TEXT,
-    submission_id INTEGER REFERENCES submissions(id)
+    submission_id INTEGER REFERENCES submissions(id),
+    run_id INTEGER REFERENCES runs(id)
 );
 """
 
@@ -670,7 +671,7 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
 
 _JOB_COLUMNS = (
     "id, broker_id, method, status, created_at, "
-    "started_at, finished_at, error_detail, submission_id"
+    "started_at, finished_at, error_detail, submission_id, run_id"
 )
 _JOB_KEYS = [
     "id",
@@ -682,6 +683,7 @@ _JOB_KEYS = [
     "finished_at",
     "error_detail",
     "submission_id",
+    "run_id",
 ]
 
 
@@ -689,11 +691,14 @@ def _job_from_row(row: Any) -> dict[str, Any]:
     return dict(zip(_JOB_KEYS, row))
 
 
-async def insert_job(conn: aiosqlite.Connection, broker_id: int, method: str) -> int:
-    """Enqueue a job for a broker. Returns the new job id."""
+async def insert_job(
+    conn: aiosqlite.Connection, broker_id: int, method: str, *, run_id: int | None = None
+) -> int:
+    """Enqueue a job for a broker. ``run_id`` links it to a scheduled run
+    (None for on-demand dashboard submits). Returns the new job id."""
     cursor = await conn.execute(
-        "INSERT INTO jobs (broker_id, method, status) VALUES (?, ?, 'queued')",
-        (broker_id, method),
+        "INSERT INTO jobs (broker_id, method, status, run_id) VALUES (?, ?, 'queued', ?)",
+        (broker_id, method, run_id),
     )
     await conn.commit()
     return int(cursor.lastrowid or 0)
