@@ -8,17 +8,20 @@ All API routes are async and read/write the shared aiosqlite connection that
 
 from __future__ import annotations
 
+import csv
+import io
 import secrets
 from pathlib import Path
 from typing import Annotated, Any
 
 import aiosqlite
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from app.config import Config
 from app.db import (
     get_active_job_for_broker,
+    get_audit_records,
     get_broker,
     get_brokers_by_method,
     get_job,
@@ -30,6 +33,18 @@ from app.db import (
     insert_job,
     update_submission_status,
 )
+
+_AUDIT_FIELDS = [
+    "broker_name",
+    "method",
+    "opt_out_url",
+    "status",
+    "submitted_at",
+    "confirmed_at",
+    "error_message",
+    "run_id",
+    "confirmation_link",
+]
 
 router = APIRouter()
 
@@ -205,6 +220,34 @@ async def api_runs(
     for r in runs:
         r["run_id"] = r.pop("id")
     return runs
+
+
+@router.get("/api/audit", dependencies=[RequireApiKey])
+async def api_audit(conn: DbConn) -> list[dict[str, Any]]:
+    """Proof-of-opt-out evidence: one row per submission joined to its broker
+    and confirmation link, newest first."""
+    try:
+        return await get_audit_records(conn)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/audit.csv", dependencies=[RequireApiKey])
+async def api_audit_csv(conn: DbConn) -> Response:
+    """The same audit evidence as a downloadable CSV (always includes a header row)."""
+    try:
+        records = await get_audit_records(conn)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=_AUDIT_FIELDS)
+    writer.writeheader()
+    writer.writerows(records)
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=audit.csv"},
+    )
 
 
 @router.post("/api/submit/{broker_id}", dependencies=[RequireApiKey])
