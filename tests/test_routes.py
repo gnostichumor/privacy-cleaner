@@ -293,3 +293,25 @@ async def test_submit_requires_key_when_configured(
     assert (
         await client.post(f"/api/submit/{bid}", headers={"X-API-Key": "s3cret"})
     ).status_code == 202
+
+
+async def test_get_job_returns_status(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, conn = client_db
+    bid = await insert_broker(conn, {"name": "FormCo", "method": "form", "actions": []})
+    job_id = (await client.post(f"/api/submit/{bid}")).json()["job_id"]
+    resp = await client.get(f"/api/jobs/{job_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == job_id
+    assert body["status"] == "queued"
+    assert body["broker_id"] == bid
+
+
+async def test_get_job_404_when_missing(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, _conn = client_db
+    resp = await client.get("/api/jobs/99999")
+    assert resp.status_code == 404

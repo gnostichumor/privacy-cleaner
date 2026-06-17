@@ -21,6 +21,7 @@ from app.db import (
     get_active_job_for_broker,
     get_broker,
     get_brokers_by_method,
+    get_job,
     get_latest_submission,
     get_pipeline,
     get_recent_runs,
@@ -190,6 +191,15 @@ async def api_submit(broker_id: int, conn: DbConn) -> JSONResponse:
 
     job_id = await insert_job(conn, broker_id, method)
     return JSONResponse(status_code=202, content={"job_id": job_id, "status": "queued"})
+
+
+@router.get("/api/jobs/{job_id}", dependencies=[RequireApiKey])
+async def api_job(job_id: int, conn: DbConn) -> dict[str, Any]:
+    """Return a single job's status for dashboard polling."""
+    job = await get_job(conn, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    return job
 
 
 @router.post("/api/confirm/{broker_id}", dependencies=[RequireApiKey])
