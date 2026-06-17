@@ -21,6 +21,7 @@ from app.db import (
     mark_job_done,
     mark_job_failed,
     mark_job_running,
+    reconcile_run,
     requeue_running_jobs,
 )
 from app.redaction import redact_error
@@ -28,6 +29,13 @@ from app.redaction import redact_error
 logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL_SECONDS = 1.0
+
+
+async def _reconcile_if_run(db: aiosqlite.Connection, job: dict[str, Any]) -> None:
+    """If the job belongs to a scheduled run, recompute that run's aggregates."""
+    run_id = job.get("run_id")
+    if run_id is not None:
+        await reconcile_run(db, run_id)
 
 
 async def _run_one_job(config: Config, db: aiosqlite.Connection, job: dict[str, Any]) -> None:
@@ -39,6 +47,7 @@ async def _run_one_job(config: Config, db: aiosqlite.Connection, job: dict[str, 
     broker = await get_broker(db, broker_id)
     if broker is None:
         await mark_job_failed(db, job_id, f"broker {broker_id} not found")
+        await _reconcile_if_run(db, job)
         return
 
     await mark_job_running(db, job_id)
@@ -61,6 +70,7 @@ async def _run_one_job(config: Config, db: aiosqlite.Connection, job: dict[str, 
         await mark_job_failed(
             db, job_id, redact_error(str(exc)), submission_id=sub["id"] if sub else None
         )
+        await _reconcile_if_run(db, job)
         return
 
     sub = await get_latest_submission(db, broker_id)
@@ -74,6 +84,7 @@ async def _run_one_job(config: Config, db: aiosqlite.Connection, job: dict[str, 
         )
     else:
         await mark_job_done(db, job_id, submission_id=submission_id)
+    await _reconcile_if_run(db, job)
 
 
 async def process_job_queue(
