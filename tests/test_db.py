@@ -888,3 +888,30 @@ async def test_get_audit_records_joins_evidence(db: aiosqlite.Connection) -> Non
 @pytest.mark.asyncio
 async def test_get_audit_records_empty(db: aiosqlite.Connection) -> None:
     assert await get_audit_records(db) == []
+
+
+@pytest.mark.asyncio
+async def test_insert_submission_with_sent_content(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="SC", method="email")
+    sid = await insert_submission(
+        db, {"broker_id": bid, "status": "sent", "sent_content": "Subject: X\n\nbody text"}
+    )
+    cur = await db.execute("SELECT sent_content FROM submissions WHERE id = ?", (sid,))
+    row = await cur.fetchone()
+    assert tuple(row)[0] == "Subject: X\n\nbody text"
+
+
+@pytest.mark.asyncio
+async def test_get_audit_records_includes_sent_content(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="SC2", method="email")
+    await insert_submission(
+        db,
+        {
+            "broker_id": bid,
+            "status": "sent",
+            "sent_content": "hello body",
+            "submitted_at": "2026-06-01T00:00:00",
+        },
+    )
+    rec = (await get_audit_records(db))[0]
+    assert rec["sent_content"] == "hello body"

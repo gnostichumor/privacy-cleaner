@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     error_message TEXT,
     submitted_at TEXT DEFAULT (datetime('now')),
     confirmed_at TEXT,
-    run_id INTEGER REFERENCES runs(id)
+    run_id INTEGER REFERENCES runs(id),
+    sent_content TEXT
 );
 """
 
@@ -340,8 +341,8 @@ async def insert_submission(conn: aiosqlite.Connection, submission: dict[str, An
     """Insert a submission row. Returns the new row id."""
     cursor = await conn.execute(
         """INSERT INTO submissions
-           (broker_id, status, error_message, submitted_at, confirmed_at, run_id)
-           VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?)""",
+           (broker_id, status, error_message, submitted_at, confirmed_at, run_id, sent_content)
+           VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?)""",
         (
             submission["broker_id"],
             submission["status"],
@@ -349,6 +350,7 @@ async def insert_submission(conn: aiosqlite.Connection, submission: dict[str, An
             submission.get("submitted_at"),
             submission.get("confirmed_at"),
             submission.get("run_id"),
+            submission.get("sent_content"),
         ),
     )
     await conn.commit()
@@ -675,7 +677,7 @@ async def get_audit_records(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     cursor = await conn.execute(
         """SELECT b.name, b.method, b.opt_out_url,
                   s.status, s.submitted_at, s.confirmed_at, s.error_message, s.run_id,
-                  c.confirmation_link
+                  c.confirmation_link, s.sent_content
            FROM submissions s
            JOIN brokers b ON b.id = s.broker_id
            LEFT JOIN confirmation_queue c ON c.submission_id = s.id
@@ -692,6 +694,7 @@ async def get_audit_records(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
         "error_message",
         "run_id",
         "confirmation_link",
+        "sent_content",
     ]
     return [dict(zip(keys, r)) for r in rows]
 
