@@ -382,12 +382,22 @@ async def get_submissions_by_broker(
 ) -> list[dict[str, Any]]:
     """Return recent submissions for a broker, newest first."""
     cursor = await conn.execute(
-        """SELECT id, broker_id, status, error_message, submitted_at, confirmed_at, run_id
+        """SELECT id, broker_id, status, error_message, submitted_at, confirmed_at,
+                  run_id, sent_content
            FROM submissions WHERE broker_id = ? ORDER BY submitted_at DESC LIMIT ?""",
         (broker_id, limit),
     )
     rows = await cursor.fetchall()
-    keys = ["id", "broker_id", "status", "error_message", "submitted_at", "confirmed_at", "run_id"]
+    keys = [
+        "id",
+        "broker_id",
+        "status",
+        "error_message",
+        "submitted_at",
+        "confirmed_at",
+        "run_id",
+        "sent_content",
+    ]
     return [dict(zip(keys, r)) for r in rows]
 
 
