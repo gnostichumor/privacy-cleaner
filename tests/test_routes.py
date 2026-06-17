@@ -408,3 +408,18 @@ async def test_audit_requires_key_when_configured(
     assert (await client.get("/api/audit")).status_code == 401
     assert (await client.get("/api/audit.csv")).status_code == 401
     assert (await client.get("/api/audit", headers={"X-API-Key": "s3cret"})).status_code == 200
+
+
+async def test_audit_includes_sent_content(
+    client_db: tuple[AsyncClient, aiosqlite.Connection],
+) -> None:
+    client, conn = client_db
+    bid = await insert_broker(conn, {"name": "SC", "method": "email"})
+    await insert_submission(
+        conn, {"broker_id": bid, "status": "sent", "sent_content": "Subject: X\n\nbody text"}
+    )
+    rows = (await client.get("/api/audit")).json()
+    assert rows[0]["sent_content"] == "Subject: X\n\nbody text"
+
+    csv_text = (await client.get("/api/audit.csv")).text
+    assert "sent_content" in csv_text.splitlines()[0]  # CSV header column

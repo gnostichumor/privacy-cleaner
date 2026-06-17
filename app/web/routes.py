@@ -44,6 +44,7 @@ _AUDIT_FIELDS = [
     "error_message",
     "run_id",
     "confirmation_link",
+    "sent_content",
 ]
 
 router = APIRouter()
