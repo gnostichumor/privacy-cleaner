@@ -160,7 +160,7 @@
         ({ name: "Broker", method: "Method", last_status: "Status" }[k]) +
         (sortKey === k ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>").join("");
       const body = rows.map(r => {
-        const status = r.last_status || "pending";
+        const status = r.active_job_status || r.last_status || "pending";
         const action = SUBMITTABLE[r.method]
           ? '<button data-submit="' + r.broker_id + '">Submit Now</button>'
           : '<button class="ghost" data-confirm="' + r.broker_id + '">Mark Done</button>';
@@ -194,8 +194,21 @@
       try {
         const r = await apiFetch(path, { method: "POST" });
         if (!r.ok) throw new Error(await r.text());
+        const data = await r.json();
+        if (data && data.job_id) await pollJob(data.job_id, btn);  // submit → poll
         await loadPipeline(); await loadStats();
       } catch (e) { btn.disabled = false; btn.textContent = "Retry"; }
+    }
+
+    async function pollJob(jobId, btn) {
+      for (let i = 0; i < 90; i++) {            // ~3 min cap at 2s
+        const r = await apiFetch("/api/jobs/" + jobId);
+        if (!r.ok) return;
+        const job = await r.json();
+        btn.textContent = esc(job.status) + "…";
+        if (job.status === "done" || job.status === "failed") return;
+        await new Promise(res => setTimeout(res, 2000));
+      }
     }
 
     async function loadPipeline() {
