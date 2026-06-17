@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 import aiosqlite
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from app.config import Config
 from app.db import (
@@ -23,6 +23,7 @@ from app.db import (
     get_brokers_by_method,
     get_job,
     get_latest_submission,
+    get_metrics,
     get_pipeline,
     get_recent_runs,
     get_stats,
@@ -110,6 +111,45 @@ async def readyz() -> JSONResponse:
     return JSONResponse(
         status_code=200 if ready else 503,
         content={"status": "ready" if ready else "not_ready", "checks": checks},
+    )
+
+
+def _render_metrics(metrics: dict[str, Any]) -> str:
+    """Render the metrics dict as Prometheus text exposition (version 0.0.4).
+
+    Pure function so it can be unit-tested directly. Emits one HELP/TYPE block
+    per metric family, then one sample line per status key present.
+    """
+    lines: list[str] = [
+        "# HELP privacy_cleaner_brokers_total Total brokers configured.",
+        "# TYPE privacy_cleaner_brokers_total gauge",
+        f"privacy_cleaner_brokers_total {metrics['brokers_total']}",
+        "# HELP privacy_cleaner_submissions_total Submissions by status.",
+        "# TYPE privacy_cleaner_submissions_total gauge",
+    ]
+    for status, count in metrics["submissions_by_status"].items():
+        lines.append(f'privacy_cleaner_submissions_total{{status="{status}"}} {count}')
+    lines += [
+        "# HELP privacy_cleaner_jobs_total Background jobs by status.",
+        "# TYPE privacy_cleaner_jobs_total gauge",
+    ]
+    for status, count in metrics["jobs_by_status"].items():
+        lines.append(f'privacy_cleaner_jobs_total{{status="{status}"}} {count}')
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/metrics")
+async def metrics(conn: DbConn) -> PlainTextResponse:
+    """Prometheus-style operational counters in text exposition format.
+
+    Intentionally left unauthenticated (like /health and /readyz) so scrapers
+    need no API key; the dashboard port binds to loopback by default, so this
+    is not exposed publicly.
+    """
+    data = await get_metrics(conn)
+    return PlainTextResponse(
+        content=_render_metrics(data),
+        media_type="text/plain; version=0.0.4",
     )
 
 
