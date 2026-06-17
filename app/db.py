@@ -677,3 +677,26 @@ async def get_job(conn: aiosqlite.Connection, job_id: int) -> dict[str, Any] | N
     cursor = await conn.execute(f"SELECT {_JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,))
     row = await cursor.fetchone()
     return _job_from_row(row) if row else None
+
+
+async def get_next_queued_job(conn: aiosqlite.Connection) -> dict[str, Any] | None:
+    """Return the oldest queued job (FIFO by id), or None."""
+    cursor = await conn.execute(
+        f"SELECT {_JOB_COLUMNS} FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1"
+    )
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None
+
+
+async def get_active_job_for_broker(
+    conn: aiosqlite.Connection, broker_id: int
+) -> dict[str, Any] | None:
+    """Return the most recent non-terminal (queued/running) job for a broker, or None."""
+    cursor = await conn.execute(
+        f"SELECT {_JOB_COLUMNS} FROM jobs "
+        "WHERE broker_id = ? AND status IN ('queued','running') "
+        "ORDER BY id DESC LIMIT 1",
+        (broker_id,),
+    )
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None

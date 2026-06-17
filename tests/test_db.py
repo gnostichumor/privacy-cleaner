@@ -10,6 +10,7 @@ import pytest
 from app.db import (
     INDEXES_DDL,
     _validate_actions,
+    get_active_job_for_broker,
     get_all_brokers,
     get_broker,
     get_brokers_by_method,
@@ -17,6 +18,7 @@ from app.db import (
     get_eligible_brokers,
     get_job,
     get_latest_submission,
+    get_next_queued_job,
     get_pending_confirmations,
     get_pipeline,
     get_recent_runs,
@@ -653,3 +655,26 @@ async def test_insert_and_get_job(db: aiosqlite.Connection) -> None:
 @pytest.mark.asyncio
 async def test_get_job_missing_returns_none(db: aiosqlite.Connection) -> None:
     assert await get_job(db, 99999) is None
+
+
+@pytest.mark.asyncio
+async def test_get_next_queued_job_fifo(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Q", method="email")
+    first = await insert_job(db, bid, "email")
+    await insert_job(db, bid, "email")
+    nxt = await get_next_queued_job(db)
+    assert nxt is not None
+    assert nxt["id"] == first  # oldest queued first
+
+
+@pytest.mark.asyncio
+async def test_get_next_queued_job_none_when_empty(db: aiosqlite.Connection) -> None:
+    assert await get_next_queued_job(db) is None
+
+
+@pytest.mark.asyncio
+async def test_get_active_job_for_broker(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="A", method="form")
+    job_id = await insert_job(db, bid, "form")
+    active = await get_active_job_for_broker(db, bid)
+    assert active is not None and active["id"] == job_id
