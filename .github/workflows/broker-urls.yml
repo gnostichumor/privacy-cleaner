@@ -1,0 +1,27 @@
+name: broker-urls
+
+# Scheduled liveness check for broker opt-out URLs. This hits the real network,
+# so it runs on its own schedule and is never part of the unit test suite.
+
+on:
+  schedule:
+    # Every Monday at 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  check-broker-urls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check broker opt-out URLs
+        run: python -m scripts.check_broker_urls

@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 from app.config import Config, ProfileConfig
 from app.db import insert_submission
+from app.redaction import redact_error
 
 logger = logging.getLogger(__name__)
 
@@ -135,32 +136,11 @@ async def _solve_captcha_if_needed(
 # ---------------------------------------------------------------------------
 
 
-_ERROR_MAX_LENGTH = 500
-
-_PII_REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"[\w.-]+@[\w.-]+\.\w+"), "[EMAIL]"),
-    (re.compile(r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b"), "[PHONE]"),
-    (re.compile(r"\d{3}-\d{2}-\d{4}"), "[SSN]"),
-    (re.compile(r"gRecaptchaResponse['\"]?\s*:\s*['\"]?[^\s,}'\"]+"), "[CAPTCHA_TOKEN]"),
-    (re.compile(r"api[_-]?key=['\"]?[^\s&'\"]+"), "[API_KEY]"),
-    (
-        re.compile(
-            r"\b\d+\s+\w+\s+(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Blvd|Ln|Lane|Ct|Court)\b",
-            re.IGNORECASE,
-        ),
-        "[ADDRESS]",
-    ),
-]
-
-
 def _sanitize_error(msg: str) -> str:
-    """Redact PII and truncate error messages for safe storage."""
-    sanitized = msg
-    for pattern, replacement in _PII_REDACTION_PATTERNS:
-        sanitized = pattern.sub(replacement, sanitized)
-    if len(sanitized) > _ERROR_MAX_LENGTH:
-        sanitized = sanitized[:_ERROR_MAX_LENGTH] + "..."
-    return sanitized
+    """Redact PII and truncate error messages for safe storage.
+
+    Thin wrapper over the shared :func:`app.redaction.redact_error`."""
+    return redact_error(msg)
 
 
 async def _record_failed_submission(

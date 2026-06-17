@@ -470,3 +470,38 @@ def test_path_defaults_match_container_layout() -> None:
 
     assert DEFAULT_CONFIG_PATH == "/app/config.yaml"
     assert DEFAULT_DATABASE_PATH == "/app/state.db"
+
+
+def _minimal_config_data() -> dict[str, Any]:
+    return {
+        "profile": {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "jane@example.com",
+            "addresses": [
+                {"street": "123 Main St", "city": "Oakland", "state": "CA", "zip": "94612"}
+            ],
+        },
+        "email": {"smtp_host": "smtp.example.com"},
+    }
+
+
+def test_log_format_defaults_to_text() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        config = load_config(_write_config(_minimal_config_data(), tmp))
+    assert config.options.log_format == "text"
+
+
+def test_log_format_json_accepted() -> None:
+    data = _minimal_config_data()
+    data["options"] = {"log_format": "json"}
+    with tempfile.TemporaryDirectory() as tmp:
+        config = load_config(_write_config(data, tmp))
+    assert config.options.log_format == "json"
+
+
+def test_log_format_invalid_rejected() -> None:
+    data = _minimal_config_data()
+    data["options"] = {"log_format": "xml"}
+    with tempfile.TemporaryDirectory() as tmp, pytest.raises(Exception, match="log_format"):
+        load_config(_write_config(data, tmp))

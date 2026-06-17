@@ -21,7 +21,8 @@ make check
 make build
 make run
 make import-brokers
-curl http://localhost:8080/health
+curl http://localhost:8080/health   # shallow liveness: {"status":"ok"}
+curl http://localhost:8080/readyz   # deep readiness: DB + scheduler (503 if not ready)
 open http://localhost:8080          # dashboard: stats, pipeline, manual list, run history
 
 # Test email engine (dry run — no emails sent)
@@ -47,14 +48,17 @@ app/
 ├── db.py              # DDL + 20 CRUD functions + action serialization & schema validation (aiosqlite)
 ├── email_templates.py # Jinja2 plain-text templates (3)
 ├── main.py            # FastAPI lifespan, get_config() dependency
-├── logging_config.py  # Structured stdout logging
+├── logging_config.py  # Text or JSON stdout logging (log_format: text|json)
+├── redaction.py       # Shared PII redaction for stored/surfaced errors
 ├── scheduler.py       # APScheduler monthly cron ✅
 ├── engine/
 │   ├── email_engine.py     # SMTP sender via aiosmtplib ✅
 │   ├── browser_engine.py   # Playwright form automation ✅
-│   └── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
+│   ├── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
+│   └── job_worker.py       # Background worker draining the jobs queue ✅
 └── web/
-    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm) ✅
+    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm/jobs) + /health, /readyz, /metrics ✅
+    │                  #   "Submit Now" enqueues a background job (202); the dashboard polls /api/jobs/{id}
     └── static/
         └── index.html # Single-page dashboard (inline CSS+JS, no CDN) ✅
 
@@ -82,10 +86,11 @@ tests/
 ## Test Suite
 
 ```bash
-make check     # lint → type-check → test (210 tests, 83% coverage)
+make check     # lint → type-check → test
 make test      # pytest only
 make lint      # ruff only
 make type-check # mypy only
+make smoke     # build + boot the container; exercise /health, /readyz, job queue (dry-run)
 ```
 
 ## Configuration

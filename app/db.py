@@ -77,7 +77,23 @@ CREATE TABLE IF NOT EXISTS runs (
     failed_count INTEGER DEFAULT 0,
     skipped_count INTEGER DEFAULT 0,
     manual_count INTEGER DEFAULT 0,
-    status TEXT DEFAULT 'running' CHECK(status IN ('running','completed','failed'))
+    status TEXT DEFAULT 'running' CHECK(status IN ('running','completed','failed')),
+    error_detail TEXT
+);
+"""
+
+JOBS_DDL = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    broker_id INTEGER NOT NULL REFERENCES brokers(id),
+    method TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK(status IN ('queued','running','done','failed')),
+    created_at TEXT DEFAULT (datetime('now')),
+    started_at TEXT,
+    finished_at TEXT,
+    error_detail TEXT,
+    submission_id INTEGER REFERENCES submissions(id)
 );
 """
 
@@ -86,12 +102,13 @@ INDEXES_DDL = [
     "CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);",
     "CREATE INDEX IF NOT EXISTS idx_confirmation_queue_status ON confirmation_queue(status);",
     "CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at);",
+    "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);",
 ]
 
 
 async def init_db(conn: aiosqlite.Connection) -> None:
     """Create all tables and indexes if they do not exist."""
-    for ddl in [BROKERS_DDL, SUBMISSIONS_DDL, CONFIRMATION_QUEUE_DDL, RUNS_DDL]:
+    for ddl in [BROKERS_DDL, SUBMISSIONS_DDL, CONFIRMATION_QUEUE_DDL, RUNS_DDL, JOBS_DDL]:
         await conn.execute(ddl)
     for ddl in INDEXES_DDL:
         await conn.execute(ddl)
@@ -504,6 +521,7 @@ async def update_run(conn: aiosqlite.Connection, run_id: int, updates: dict[str,
         "skipped_count",
         "manual_count",
         "status",
+        "error_detail",
     }
     sets = []
     values: list[Any] = []
@@ -522,7 +540,8 @@ async def get_recent_runs(conn: aiosqlite.Connection, limit: int = 12) -> list[d
     """Return recent runs, newest first."""
     cursor = await conn.execute(
         """SELECT id, started_at, completed_at, total_brokers, sent_count,
-                  confirmed_count, failed_count, skipped_count, manual_count, status
+                  confirmed_count, failed_count, skipped_count, manual_count, status,
+                  error_detail
            FROM runs ORDER BY started_at DESC LIMIT ?""",
         (limit,),
     )
@@ -538,6 +557,7 @@ async def get_recent_runs(conn: aiosqlite.Connection, limit: int = 12) -> list[d
         "skipped_count",
         "manual_count",
         "status",
+        "error_detail",
     ]
     return [dict(zip(keys, r)) for r in rows]
 
@@ -585,13 +605,39 @@ async def get_stats(conn: aiosqlite.Connection) -> dict[str, Any]:
     }
 
 
+async def get_metrics(conn: aiosqlite.Connection) -> dict[str, Any]:
+    """Return operational counters for the /metrics endpoint.
+
+    Counts brokers, plus submissions and jobs grouped by status. Status dicts
+    are empty when no rows exist.
+    """
+    cursor = await conn.execute("SELECT COUNT(*) FROM brokers")
+    row = await cursor.fetchone()
+    brokers_total = int(tuple(row)[0]) if row else 0
+
+    cursor = await conn.execute("SELECT status, COUNT(*) FROM submissions GROUP BY status")
+    submissions_by_status = {str(r[0]): int(r[1]) for r in await cursor.fetchall()}
+
+    cursor = await conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")
+    jobs_by_status = {str(r[0]): int(r[1]) for r in await cursor.fetchall()}
+
+    return {
+        "brokers_total": brokers_total,
+        "submissions_by_status": submissions_by_status,
+        "jobs_by_status": jobs_by_status,
+    }
+
+
 async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     """Return every broker joined to its most recent submission, for the
     dashboard pipeline table. Sorted by method then name. Brokers with no
     submission have ``last_status`` and ``last_submitted_at`` set to ``None``."""
     cursor = await conn.execute(
         """SELECT b.id, b.name, b.method, b.opt_out_url,
-                  s.status, s.submitted_at
+                  s.status, s.submitted_at, s.error_message,
+                  (SELECT j.status FROM jobs j
+                   WHERE j.broker_id = b.id AND j.status IN ('queued','running')
+                   ORDER BY j.id DESC LIMIT 1) AS active_job_status
            FROM brokers b
            LEFT JOIN submissions s
              ON s.id = (
@@ -611,6 +657,115 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
             "opt_out_url": r[3],
             "last_status": r[4],
             "last_submitted_at": r[5],
+            "last_error": r[6],
+            "active_job_status": r[7],
         }
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Jobs (background queue — P1-1)
+# ---------------------------------------------------------------------------
+
+_JOB_COLUMNS = (
+    "id, broker_id, method, status, created_at, "
+    "started_at, finished_at, error_detail, submission_id"
+)
+_JOB_KEYS = [
+    "id",
+    "broker_id",
+    "method",
+    "status",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "error_detail",
+    "submission_id",
+]
+
+
+def _job_from_row(row: Any) -> dict[str, Any]:
+    return dict(zip(_JOB_KEYS, row))
+
+
+async def insert_job(conn: aiosqlite.Connection, broker_id: int, method: str) -> int:
+    """Enqueue a job for a broker. Returns the new job id."""
+    cursor = await conn.execute(
+        "INSERT INTO jobs (broker_id, method, status) VALUES (?, ?, 'queued')",
+        (broker_id, method),
+    )
+    await conn.commit()
+    return int(cursor.lastrowid or 0)
+
+
+async def get_job(conn: aiosqlite.Connection, job_id: int) -> dict[str, Any] | None:
+    """Return a job by id, or None."""
+    cursor = await conn.execute(f"SELECT {_JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,))
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None
+
+
+async def get_next_queued_job(conn: aiosqlite.Connection) -> dict[str, Any] | None:
+    """Return the oldest queued job (FIFO by id), or None."""
+    cursor = await conn.execute(
+        f"SELECT {_JOB_COLUMNS} FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1"
+    )
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None
+
+
+async def get_active_job_for_broker(
+    conn: aiosqlite.Connection, broker_id: int
+) -> dict[str, Any] | None:
+    """Return the most recent non-terminal (queued/running) job for a broker, or None."""
+    cursor = await conn.execute(
+        f"SELECT {_JOB_COLUMNS} FROM jobs "
+        "WHERE broker_id = ? AND status IN ('queued','running') "
+        "ORDER BY id DESC LIMIT 1",
+        (broker_id,),
+    )
+    row = await cursor.fetchone()
+    return _job_from_row(row) if row else None
+
+
+async def mark_job_running(conn: aiosqlite.Connection, job_id: int) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='running', started_at=datetime('now') WHERE id = ?",
+        (job_id,),
+    )
+    await conn.commit()
+
+
+async def mark_job_done(
+    conn: aiosqlite.Connection, job_id: int, *, submission_id: int | None = None
+) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='done', finished_at=datetime('now'), submission_id=? WHERE id = ?",
+        (submission_id, job_id),
+    )
+    await conn.commit()
+
+
+async def mark_job_failed(
+    conn: aiosqlite.Connection,
+    job_id: int,
+    error_detail: str,
+    *,
+    submission_id: int | None = None,
+) -> None:
+    await conn.execute(
+        "UPDATE jobs SET status='failed', finished_at=datetime('now'), "
+        "error_detail=?, submission_id=? WHERE id = ?",
+        (error_detail, submission_id, job_id),
+    )
+    await conn.commit()
+
+
+async def requeue_running_jobs(conn: aiosqlite.Connection) -> int:
+    """Reset orphaned 'running' jobs to 'queued' on startup. Returns count reset."""
+    cursor = await conn.execute(
+        "UPDATE jobs SET status='queued', started_at=NULL WHERE status='running'"
+    )
+    await conn.commit()
+    return int(cursor.rowcount)
