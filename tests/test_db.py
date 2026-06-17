@@ -18,6 +18,7 @@ from app.db import (
     get_eligible_brokers,
     get_job,
     get_latest_submission,
+    get_metrics,
     get_next_queued_job,
     get_pending_confirmations,
     get_pipeline,
@@ -754,3 +755,34 @@ async def test_get_pipeline_active_job_status_null_when_none(db: aiosqlite.Conne
     await _insert_sample_broker(db, name="Pnone", method="form")
     row = (await get_pipeline(db))[0]
     assert row["active_job_status"] is None
+
+
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_metrics_empty_db(db: aiosqlite.Connection) -> None:
+    metrics = await get_metrics(db)
+    assert metrics == {
+        "brokers_total": 0,
+        "submissions_by_status": {},
+        "jobs_by_status": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_metrics_counts(db: aiosqlite.Connection) -> None:
+    b1 = await _insert_sample_broker(db, name="B1", method="email")
+    b2 = await _insert_sample_broker(db, name="B2", method="form")
+    await insert_submission(db, {"broker_id": b1, "status": "sent"})
+    await insert_submission(db, {"broker_id": b1, "status": "sent"})
+    await insert_submission(db, {"broker_id": b2, "status": "failed"})
+    await insert_job(db, b2, "form")
+    await insert_job(db, b2, "form")
+
+    metrics = await get_metrics(db)
+    assert metrics["brokers_total"] == 2
+    assert metrics["submissions_by_status"] == {"sent": 2, "failed": 1}
+    assert metrics["jobs_by_status"] == {"queued": 2}
