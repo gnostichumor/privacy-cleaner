@@ -666,6 +666,36 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     ]
 
 
+async def get_audit_records(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
+    """Per-submission opt-out evidence for the audit trail / export (P2-5).
+
+    One row per submission, joined to its broker and (if any) the confirmation
+    link captured by the inbox monitor. Newest first.
+    """
+    cursor = await conn.execute(
+        """SELECT b.name, b.method, b.opt_out_url,
+                  s.status, s.submitted_at, s.confirmed_at, s.error_message, s.run_id,
+                  c.confirmation_link
+           FROM submissions s
+           JOIN brokers b ON b.id = s.broker_id
+           LEFT JOIN confirmation_queue c ON c.submission_id = s.id
+           ORDER BY s.submitted_at DESC, s.id DESC"""
+    )
+    rows = await cursor.fetchall()
+    keys = [
+        "broker_name",
+        "method",
+        "opt_out_url",
+        "status",
+        "submitted_at",
+        "confirmed_at",
+        "error_message",
+        "run_id",
+        "confirmation_link",
+    ]
+    return [dict(zip(keys, r)) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # Jobs (background queue — P1-1)
 # ---------------------------------------------------------------------------
