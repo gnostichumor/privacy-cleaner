@@ -166,11 +166,12 @@ collapses the two-file split). For a *security* tool this is table stakes.
 
 ## 🟢 P2 — Polish & longevity
 
-### P2-1 — Governance files
+### P2-1 — Governance files ✅
 **Observed:** no `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, or `CHANGELOG.md`.
 **Direction:** Add them. `LICENSE` is legally important before sharing; `SECURITY.md`
 sets a disclosure path (apt for this domain).
-**Beads:** `LICENSE`; `SECURITY.md`; `CONTRIBUTING.md`; `CHANGELOG.md` (Keep a Changelog).
+**Beads:**
+- [x] `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` (Keep a Changelog).
 
 ### P2-2 — Compose healthcheck ✅
 **Observed:** `docker-compose.yml` has `restart: unless-stopped` but no `healthcheck`.
