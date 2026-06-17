@@ -739,3 +739,18 @@ async def test_requeue_running_jobs(db: aiosqlite.Connection) -> None:
     assert job is not None
     assert job["status"] == "queued"
     assert job["started_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_includes_active_job_status(db: aiosqlite.Connection) -> None:
+    bid = await _insert_sample_broker(db, name="Pjob", method="form")
+    await insert_job(db, bid, "form")  # queued
+    row = (await get_pipeline(db))[0]
+    assert row["active_job_status"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_get_pipeline_active_job_status_null_when_none(db: aiosqlite.Connection) -> None:
+    await _insert_sample_broker(db, name="Pnone", method="form")
+    row = (await get_pipeline(db))[0]
+    assert row["active_job_status"] is None

@@ -611,7 +611,10 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     submission have ``last_status`` and ``last_submitted_at`` set to ``None``."""
     cursor = await conn.execute(
         """SELECT b.id, b.name, b.method, b.opt_out_url,
-                  s.status, s.submitted_at, s.error_message
+                  s.status, s.submitted_at, s.error_message,
+                  (SELECT j.status FROM jobs j
+                   WHERE j.broker_id = b.id AND j.status IN ('queued','running')
+                   ORDER BY j.id DESC LIMIT 1) AS active_job_status
            FROM brokers b
            LEFT JOIN submissions s
              ON s.id = (
@@ -632,6 +635,7 @@ async def get_pipeline(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
             "last_status": r[4],
             "last_submitted_at": r[5],
             "last_error": r[6],
+            "active_job_status": r[7],
         }
         for r in rows
     ]

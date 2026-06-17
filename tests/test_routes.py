@@ -100,6 +100,7 @@ async def test_pipeline_sorted_and_projected(
         "last_status",
         "last_submitted_at",
         "last_error",
+        "active_job_status",
     }
 
 
