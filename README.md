@@ -57,7 +57,7 @@ app/
 │   ├── inbox_monitor.py    # IMAP watcher via aioimaplib; MIME parsing, domain helpers, CLI ✅
 │   └── job_worker.py       # Background worker draining the jobs queue ✅
 └── web/
-    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm/jobs) + /health, /readyz ✅
+    ├── routes.py      # APIRouter: dashboard + JSON API (stats/pipeline/manual/runs/submit/confirm/jobs) + /health, /readyz, /metrics ✅
     │                  #   "Submit Now" enqueues a background job (202); the dashboard polls /api/jobs/{id}
     └── static/
         └── index.html # Single-page dashboard (inline CSS+JS, no CDN) ✅

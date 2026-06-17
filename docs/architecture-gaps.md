@@ -133,7 +133,7 @@ dashboard. Optionally expose minimal Prometheus-style metrics.
 - [x] Structured logging formatter (`JsonFormatter`; `log_format: text|json`, default text). `setup_logging()` now wired into the lifespan (previously defined but never called).
 - [x] Deep readiness check at `/readyz` (DB `SELECT 1` + `scheduler.running`, 503 when not ready); `/health` stays shallow (liveness). Scheduler exposed via `main.get_scheduler()`. P2-2 compose healthcheck should target `/readyz`.
 - [x] Surface failure reasons per broker (`submissions.error_message` via `get_pipeline().last_error`) *and* per run (`runs.error_detail`, added by migration `b1f2c3d4e5f6`); dashboard shows them as a tooltip + inline note. Email-engine error path now redacted via shared `app.redaction.redact_error`.
-- [ ] (Deferred → bead `open-delete-jjo`) `/metrics` counters for sent/confirmed/failed.
+- [x] `/metrics` counters (brokers/submissions/jobs by status), Prometheus text exposition, unauthenticated like `/health`.
 
 ### P1-3 — Config & DB paths are hardcoded
 **Observed:** `app/main.py` hardcodes `/app/config.yaml` and `/app/state.db`; tests must
@@ -166,11 +166,12 @@ collapses the two-file split). For a *security* tool this is table stakes.
 
 ## 🟢 P2 — Polish & longevity
 
-### P2-1 — Governance files
+### P2-1 — Governance files ✅
 **Observed:** no `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, or `CHANGELOG.md`.
 **Direction:** Add them. `LICENSE` is legally important before sharing; `SECURITY.md`
 sets a disclosure path (apt for this domain).
-**Beads:** `LICENSE`; `SECURITY.md`; `CONTRIBUTING.md`; `CHANGELOG.md` (Keep a Changelog).
+**Beads:**
+- [x] `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` (Keep a Changelog).
 
 ### P2-2 — Compose healthcheck ✅
 **Observed:** `docker-compose.yml` has `restart: unless-stopped` but no `healthcheck`.
@@ -178,12 +179,15 @@ sets a disclosure path (apt for this domain).
 **Beads:**
 - [x] compose `healthcheck` (`curl -fsS /readyz`, 30s interval, 15s start_period); kept `restart: unless-stopped`. Targets the deep `/readyz` probe so Docker only reports healthy when DB + scheduler are up. Live-verified: container reaches `healthy`.
 
-### P2-3 — Broker data as code-with-tests
+### P2-3 — Broker data as code-with-tests ✅
 **Observed:** `brokers.yaml` is the highest-churn, highest-risk asset; opt-out URLs rot,
 and the only safeguard is a "verify before changing" note.
 **Direction:** A periodic, network-gated job that pings opt-out URLs and flags 404s/redirects;
 turn the manual warning into an automated check (separate from the unit suite).
-**Beads:** URL-liveness checker script; scheduled (cron/CI) run; report drift.
+**Beads:**
+- [x] URL-liveness checker script — `scripts/check_broker_urls.py` (pure `classify()` + `httpx` orchestration); `tests/test_check_broker_urls.py` covers the logic via `httpx.MockTransport`, no real network.
+- [x] Scheduled (cron/CI) run — `.github/workflows/broker-urls.yml` runs weekly + on `workflow_dispatch`, separate from the unit suite.
+- [x] Report drift — prints one line per broker + a summary, exits 1 on any `drift` (404/5xx/cross-host redirect); unreachable is a warning, not a hard failure.
 
 ### P2-4 — End-to-end / container smoke test in CI ✅
 **Observed:** strong unit coverage, but nothing exercises the real container; the Python
