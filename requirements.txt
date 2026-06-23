@@ -1,7 +1,7 @@
 fastapi==0.137.1
 uvicorn[standard]==0.49.0
 aiosqlite==0.22.1
-aiosmtplib==5.1.1
+aiosmtplib==5.1.2
 aioimaplib==2.0.1
 PyYAML==6.0.3
 pydantic==2.13.4
