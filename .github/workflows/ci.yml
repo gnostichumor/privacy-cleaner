@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # Build once with layer caching so the heavy Playwright image is fast on
       # repeat runs; load it into the local daemon for the smoke script to run.
