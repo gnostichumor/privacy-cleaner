@@ -72,7 +72,7 @@ jobs:
       # Build once with layer caching so the heavy Playwright image is fast on
       # repeat runs; load it into the local daemon for the smoke script to run.
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
