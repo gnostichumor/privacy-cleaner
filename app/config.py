@@ -13,8 +13,8 @@ logger = logging.getLogger(__name__)
 KNOWN_TEMPLATES = {"TEMPLATE_GENERIC", "TEMPLATE_CCPA", "TEMPLATE_CONFIRMATION_REQUIRED"}
 
 # Container defaults; overridable via env so local/CI/container behave identically.
-DEFAULT_CONFIG_PATH = "/app/config.yaml"
-DEFAULT_DATABASE_PATH = "/app/state.db"
+DEFAULT_CONFIG_PATH = "config.yaml"
+DEFAULT_DATABASE_PATH = "state.db"
 
 
 def get_config_path() -> str:
