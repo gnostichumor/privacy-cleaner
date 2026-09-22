@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright/python:v1.60.0-noble
+FROM mcr.microsoft.com/playwright/python:v1.63.0-noble
 
 # The Noble Playwright image ships a non-root user "pwuser" at UID/GID 1001;
 # reuse it rather than creating a conflicting appuser at the same UID.
